@@ -63,7 +63,7 @@ export function nextIndividualTrainingCycle(
   cycles: readonly MacroCycle[],
 ): MacroCycle | undefined {
   return cycles
-    .filter((candidate) => candidate.id !== cycle.id && candidate.startDate > cycle.endDate)
+    .filter((candidate) => candidate.id !== cycle.id && candidate.startDate >= cycle.endDate)
     .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
 }
 

@@ -10,6 +10,7 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
+  DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE,
   id,
   INDIVIDUAL_TRAINING_AGE_CLASS_LABELS,
   INDIVIDUAL_TRAINING_STATUS_LABELS,
@@ -23,7 +24,11 @@ import {
   defaultIndividualTrainingPdfOptions,
   IndividualTrainingPdfOptions,
 } from '../pdf/individual-training-pdf-options';
-import { individualTrainingTaskError, validDate } from '../planning';
+import {
+  individualTrainingTaskDatePreset,
+  individualTrainingTaskError,
+  validDate,
+} from '../planning';
 import { PlannerService } from '../planner.service';
 import { DateFieldComponent } from '../shared/date-field.component';
 import { LibraryViewDirective } from '../shared/library-view.directive';
@@ -78,6 +83,7 @@ export class IndividualTrainingComponent implements OnChanges {
   readonly statusLabels = INDIVIDUAL_TRAINING_STATUS_LABELS;
   readonly sessionTypes = SELECTABLE_SESSION_TYPES;
   readonly sessionTypeLabels = SESSION_TYPE_LABELS;
+  readonly taskDurationWeeks = [1, 2, 4] as const;
   readonly profileTextOptions = { updateOn: 'blur' } as const;
 
   ngOnChanges(): void {
@@ -153,6 +159,7 @@ export class IndividualTrainingComponent implements OnChanges {
         ? { ...task }
         : {
             id: id(),
+            title: DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE,
             startDate: null,
             endDate: null,
             arrowCount: null,
@@ -170,19 +177,36 @@ export class IndividualTrainingComponent implements OnChanges {
     this.task.set(null);
     this.taskError.set(null);
   }
+  applyTaskDatePreset(weeks: (typeof this.taskDurationWeeks)[number]): void {
+    const plan = this.selectedPlan();
+    if (!plan || !this.task() || this.taskPersisted()) return;
+    const dates = individualTrainingTaskDatePreset(this.cycle().startDate, plan.tasks, weeks);
+    if (dates) this.editTask(dates);
+    else this.taskError.set('Der gewählte Zeitraum liegt außerhalb des gültigen Datumsbereichs.');
+  }
   editTask(changes: Partial<IndividualTrainingTaskDraft>): void {
     const task = this.task();
-    const plan = this.selectedPlan();
-    if (!task || !plan) return;
+    if (!task) return;
     const updated = { ...task, ...changes };
     this.task.set(updated);
-    const error = individualTrainingTaskError(updated);
+    if (this.taskPersisted()) this.persistTask(updated);
+    else this.taskError.set(null);
+  }
+  saveNewTask(): void {
+    const task = this.task();
+    if (task && !this.taskPersisted() && this.persistTask(task)) this.closeTask();
+  }
+  private persistTask(task: IndividualTrainingTaskDraft): boolean {
+    const plan = this.selectedPlan();
+    if (!plan) return false;
+    const error = individualTrainingTaskError(task);
     this.taskError.set(error);
-    if (error || !updated.sessionType) return;
+    if (error || !task.sessionType) return false;
     this.planner.saveIndividualTrainingTask(this.cycle().id, plan.id, {
-      ...updated,
-      sessionType: updated.sessionType,
+      ...task,
+      sessionType: task.sessionType,
     });
+    return true;
   }
   editArrowCount(event: Event): void {
     const input = event.target as HTMLInputElement;
