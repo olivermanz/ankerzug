@@ -20,7 +20,7 @@ export class LibraryViewDirective {
     afterNextRender(
       () => {
         this.element
-          .querySelector<HTMLElement>('section:not([inert]) [data-library-editor-title]')
+          .querySelector<HTMLElement>(':scope > section:not([inert]) [data-library-editor-title]')
           ?.focus({
             preventScroll: true,
           });
@@ -33,10 +33,7 @@ export class LibraryViewDirective {
   back(): void {
     this.updateMotion();
     // Angular keeps the leaving editor in the DOM until its animation finishes.
-    this.element
-      .querySelector('section:not([inert]) [data-library-editor-title]')
-      ?.closest('section')
-      ?.setAttribute('inert', '');
+    this.element.querySelector(':scope > section:not([inert])')?.setAttribute('inert', '');
 
     // The editor can also be scrolled when the user cancels a draft.
     this.element.style.setProperty('--editor-top', `${this.scroll - window.scrollY}px`);

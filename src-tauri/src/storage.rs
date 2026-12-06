@@ -1,4 +1,4 @@
-use crate::models::*;
+use crate::{individual_training, models::*};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{
@@ -28,7 +28,7 @@ pub(crate) fn invalid(message: &str) -> AppError {
         message: message.into(),
     }
 }
-fn stored(message: &str) -> AppError {
+pub(crate) fn stored(message: &str) -> AppError {
     AppError {
         code: ErrorCode::InvalidStoredValue,
         message: message.into(),
@@ -57,13 +57,19 @@ struct StoredDocument {
     revision: i64,
     payload: String,
 }
-fn from_document(document: StoredDocument) -> Result<Snapshot> {
+fn from_document(
+    document: StoredDocument,
+    plans: Option<individual_training::PlansByCycle>,
+) -> Result<Snapshot> {
     if document.schema_version != 2 {
         return Err(stored("Nicht unterstützte Datenbankversion."));
     }
     let payload = normalize_payload(&document.payload)?;
-    let workspace: Workspace = serde_json::from_str(&payload)
+    let mut workspace: Workspace = serde_json::from_str(&payload)
         .map_err(|e| stored(&format!("Ungültige gespeicherte Daten: {e}")))?;
+    if let Some(plans) = plans {
+        individual_training::attach(&mut workspace, plans)?;
+    }
     validate(&workspace).map_err(|e| stored(&e.message))?;
     Ok(Snapshot {
         revision: u64::try_from(document.revision)
@@ -349,6 +355,30 @@ fn to_payload(workspace: &Workspace) -> Result<String> {
     }
     Ok(payload)
 }
+
+fn to_live_payload(workspace: &mut Workspace) -> Result<String> {
+    let payload = to_payload(workspace)?;
+    if workspace
+        .cycles
+        .iter()
+        .all(|cycle| cycle.individual_plans.is_empty())
+    {
+        return Ok(payload);
+    }
+    // Apply the workspace size limit to the complete document, then store plans
+    // separately so their only live copy is in the training tables.
+    drop(payload);
+    let plans: Vec<_> = workspace
+        .cycles
+        .iter_mut()
+        .map(|cycle| std::mem::take(&mut cycle.individual_plans))
+        .collect();
+    let payload = serde_json::to_string(workspace).map_err(|error| invalid(&error.to_string()));
+    for (cycle, plans) in workspace.cycles.iter_mut().zip(plans) {
+        cycle.individual_plans = plans;
+    }
+    payload
+}
 fn content_blocks(workspace: &Workspace) -> impl Iterator<Item = &Content> {
     workspace.templates.iter().flat_map(|t| &t.contents).chain(
         workspace
@@ -492,6 +522,40 @@ fn identifier<'a>(value: &'a str, ids: &mut HashSet<&'a str>) -> Result<()> {
         "Leere oder doppelte Kennung.",
     )
 }
+fn trim_individual_training_text(value: &str) -> &str {
+    // Match JavaScript String.trim() in the editor and transfer use case.
+    value.trim_matches(|c: char| (c.is_whitespace() && c != '\u{0085}') || c == '\u{FEFF}')
+}
+fn validate_individual_training<'a>(
+    plans: &'a [IndividualTrainingPlan],
+    ids: &mut HashSet<&'a str>,
+) -> Result<()> {
+    let mut names = HashSet::new();
+    for plan in plans {
+        identifier(&plan.id, ids)?;
+        let name = trim_individual_training_text(&plan.name);
+        require(
+            !name.is_empty() && names.insert(name) && plan.bow_class.chars().count() <= 120,
+            "Ungültiger oder doppelter Schützenname oder ungültige Bogenklasse.",
+        )?;
+        for task in &plan.tasks {
+            identifier(&task.id, ids)?;
+            require(
+                !trim_individual_training_text(&task.description).is_empty()
+                    && task.arrow_count.is_none_or(|count| count <= 5000)
+                    && task.start_date.as_deref().is_none_or(valid_date)
+                    && task.end_date.as_deref().is_none_or(valid_date)
+                    && task
+                        .start_date
+                        .as_ref()
+                        .zip(task.end_date.as_ref())
+                        .is_none_or(|(start, end)| start <= end),
+                "Ungültige Aufgabe im Individualtraining.",
+            )?;
+        }
+    }
+    Ok(())
+}
 fn scale(value: Option<u32>) -> bool {
     value.is_none_or(|v| (1..=5).contains(&v))
 }
@@ -588,6 +652,7 @@ pub fn validate(workspace: &Workspace) -> Result<()> {
     let template_ids: HashSet<_> = workspace.templates.iter().map(|t| &t.id).collect();
     for cycle in &workspace.cycles {
         identifier(&cycle.id, &mut ids)?;
+        validate_individual_training(&cycle.individual_plans, &mut ids)?;
         require(
             !cycle.name.trim().is_empty()
                 && valid_date(&cycle.start_date)
@@ -846,12 +911,17 @@ fn document(connection: &Connection) -> Result<Option<StoredDocument>> {
         .optional()?)
 }
 fn load_snapshot(connection: &Connection) -> Result<Snapshot> {
+    let plans = individual_training::load(connection)?;
     match document(connection)? {
-        Some(document) => from_document(document),
-        None => Ok(Snapshot {
-            revision: 0,
-            workspace: Workspace::default(),
-        }),
+        Some(document) => from_document(document, Some(plans)),
+        None => {
+            let mut workspace = Workspace::default();
+            individual_training::attach(&mut workspace, plans)?;
+            Ok(Snapshot {
+                revision: 0,
+                workspace,
+            })
+        }
     }
 }
 pub(crate) fn has_inline_attachments(workspace: &Workspace) -> bool {
@@ -892,8 +962,9 @@ impl Store {
     }
     fn from_connection(mut connection: Connection) -> Result<Self> {
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        connection.pragma_update(None, "foreign_keys", true)?;
         let mut version: u32 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 7 {
+        if version > 8 {
             return Err(stored(
                 "Die Datenbank stammt aus einer neueren Ankerzug-Version.",
             ));
@@ -1096,7 +1167,19 @@ impl Store {
             transaction.commit()?;
             version = 7;
         }
-        if version != 7 {
+        if version == 7 {
+            let transaction =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            // Another process may have completed the upgrade while this connection waited.
+            version = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if version == 7 {
+                individual_training::migrate(&transaction)?;
+                transaction.execute_batch("PRAGMA user_version=8;")?;
+                version = 8;
+            }
+            transaction.commit()?;
+        }
+        if version != 8 {
             return Err(stored(
                 "Diese Entwicklungsversion unterstützt nur eine neu angelegte Datenbank. Bitte Backup wiederherstellen.",
             ));
@@ -1121,7 +1204,10 @@ impl Store {
         Ok(version)
     }
     pub fn load(&self) -> Result<Snapshot> {
-        load_snapshot(&self.connection)
+        let transaction = self.connection.unchecked_transaction()?;
+        let snapshot = load_snapshot(&transaction)?;
+        transaction.commit()?;
+        Ok(snapshot)
     }
     pub fn save(&mut self, input: SaveInput) -> Result<Snapshot> {
         self.write(input, false)
@@ -1169,25 +1255,19 @@ impl Store {
 
     fn write_with_attachments(
         &mut self,
-        workspace: Workspace,
+        mut workspace: Workspace,
         expected_revision: u64,
         recovery: bool,
         require_all: bool,
         mut read: impl FnMut(&Connection, &str) -> Result<Option<Vec<u8>>>,
     ) -> Result<Snapshot> {
+        let payload = to_live_payload(&mut workspace)?;
         let mut attachment_index = attachment_index(&workspace);
-        let payload = to_payload(&workspace)?;
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let previous: Option<(i64, String)> = transaction
-            .query_row(
-                "SELECT revision, payload FROM documents WHERE id=1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let current = u64::try_from(previous.as_ref().map_or(0, |(revision, _)| *revision))
+        let previous = document(&transaction)?;
+        let current = u64::try_from(previous.as_ref().map_or(0, |document| document.revision))
             .map_err(|_| stored("Ungültige gespeicherte Revision."))?;
         if current != expected_revision {
             return Err(AppError { code: ErrorCode::Conflict, message: "Der gespeicherte Stand wurde geändert. Bitte den aktuellen Stand laden, bevor Änderungen übernommen werden.".into() });
@@ -1196,7 +1276,15 @@ impl Store {
             .checked_add(1)
             .filter(|r| *r <= 9_007_199_254_740_991)
             .ok_or_else(|| stored("Ungültige Datenversion."))?;
-        if recovery && let Some((old_revision, old_payload)) = previous {
+        let previous_plans = individual_training::load(&transaction)?;
+        if recovery && let Some(previous) = previous {
+            let old_revision = previous.revision;
+            let old_payload = if previous_plans.is_empty() {
+                previous.payload
+            } else {
+                let snapshot = from_document(previous, Some(previous_plans.clone()))?;
+                to_payload(&snapshot.workspace)?
+            };
             transaction.execute(
                 "INSERT INTO recovery (schema_version, revision, payload, detached_attachments) VALUES (2, ?1, ?2, 1)",
                 params![old_revision, old_payload],
@@ -1248,6 +1336,7 @@ impl Store {
             attachment_index.is_empty(),
             "PDF-Anhang fehlt im lokalen Speicher.",
         )?;
+        individual_training::replace_changed(&transaction, &previous_plans, &workspace)?;
         transaction.execute("INSERT INTO documents (id, schema_version, revision, payload) VALUES (1, 2, ?1, ?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, payload=excluded.payload", params![revision as i64, payload])?;
         transaction.commit()?;
         Ok(Snapshot {
@@ -1288,11 +1377,14 @@ impl Store {
             .optional()?;
         let (id, payload, detached) = previous
             .ok_or_else(|| invalid("Es gibt noch keinen Stand vor einer Wiederherstellung."))?;
-        let snapshot = from_document(StoredDocument {
-            schema_version: 2,
-            revision: 0,
-            payload,
-        })?;
+        let snapshot = from_document(
+            StoredDocument {
+                schema_version: 2,
+                revision: 0,
+                payload,
+            },
+            None,
+        )?;
         if detached {
             return self.write_with_attachments(snapshot.workspace, expected_revision, true, true, |connection, attachment_id| {
                 Ok(connection.query_row(
@@ -1479,7 +1571,7 @@ mod tests {
     fn all_older_schema_paths_preserve_live_and_recovery_with_fresh_preferences() {
         let games: serde_json::Value =
             serde_json::from_str(include_str!("../../fixtures/games-package-v1.json")).unwrap();
-        for version in 1..=6 {
+        for version in 1..=7 {
             let path = std::env::temp_dir().join(format!(
                 "ankerzug-upgrade-{version}-{}-{}.sqlite3",
                 std::process::id(),
@@ -1499,8 +1591,21 @@ mod tests {
                     )
                     .unwrap();
             }
-            if version == 6 {
+            if version >= 6 {
                 connection.execute_batch("CREATE TABLE app_preferences (id INTEGER PRIMARY KEY, welcome_modal_version INTEGER NOT NULL); INSERT INTO app_preferences VALUES (1, 1);").unwrap();
+            }
+            if version == 7 {
+                connection
+                    .execute_batch(
+                        "ALTER TABLE recovery ADD COLUMN detached_attachments INTEGER NOT NULL DEFAULT 0;
+                         CREATE TABLE recovery_attachments (
+                             recovery_id INTEGER NOT NULL,
+                             attachment_id TEXT NOT NULL,
+                             bytes BLOB NOT NULL,
+                             PRIMARY KEY (recovery_id, attachment_id)
+                         );",
+                    )
+                    .unwrap();
             }
             let fixture = if version == 1 {
                 include_str!("../../fixtures/workspace-v1.json")
@@ -1554,7 +1659,7 @@ mod tests {
                 .unwrap();
             connection
                 .execute(
-                    "INSERT INTO recovery VALUES (19, ?1, 6, ?2)",
+                    "INSERT INTO recovery (id, schema_version, revision, payload) VALUES (19, ?1, 6, ?2)",
                     params![schema, recovery.to_string()],
                 )
                 .unwrap();
@@ -1566,11 +1671,11 @@ mod tests {
                         .connection
                         .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                         .unwrap(),
-                    7
+                    8
                 );
                 assert_eq!(
                     store.load_welcome_modal_version().unwrap(),
-                    (version == 6).then_some(1)
+                    (version >= 6).then_some(1)
                 );
                 assert_eq!(store.load().unwrap().revision, 8);
                 assert_eq!(
@@ -1591,11 +1696,14 @@ mod tests {
                     )
                     .unwrap();
                 assert_eq!(revision, 6);
-                let stored_recovery = from_document(StoredDocument {
-                    schema_version: 2,
-                    revision,
-                    payload: payload.clone(),
-                })
+                let stored_recovery = from_document(
+                    StoredDocument {
+                        schema_version: 2,
+                        revision,
+                        payload: payload.clone(),
+                    },
+                    None,
+                )
                 .unwrap();
                 assert_eq!(
                     to_payload(&stored_recovery.workspace).unwrap(),
@@ -1695,11 +1803,14 @@ mod tests {
             game.remove("single");
             game.remove("team");
             game.insert("kind".into(), kind.into());
-            let snapshot = from_document(StoredDocument {
-                schema_version: 2,
-                revision: 1,
-                payload: value.to_string(),
-            })
+            let snapshot = from_document(
+                StoredDocument {
+                    schema_version: 2,
+                    revision: 1,
+                    payload: value.to_string(),
+                },
+                None,
+            )
             .unwrap();
             assert!(snapshot.workspace.games[0].single);
             assert!(snapshot.workspace.games[0].team);
@@ -1728,6 +1839,203 @@ mod tests {
             workspace,
             attachments: vec![],
         })
+    }
+
+    #[test]
+    fn individual_training_crud_reorders_and_moves_tasks_across_cycles() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("individual.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        let mut data = workspace();
+        data.cycles[0].individual_plans = individual_training::fixture_plans();
+        let mut next = data.cycles[0].clone();
+        next.id = "individual-next-cycle".into();
+        next.main_competition_id = "individual-next-competition".into();
+        next.competitions.truncate(1);
+        next.competitions[0].id = next.main_competition_id.clone();
+        next.competitions[0].priority = Priority::A;
+        next.weeks.clear();
+        next.goals.clear();
+        next.mesocycles.clear();
+        next.periods.clear();
+        next.slots.clear();
+        next.sessions.clear();
+        next.exclusions.clear();
+        next.individual_plans[0].id = "individual-destination-archer".into();
+        next.individual_plans[0].tasks.clear();
+        data.cycles.push(next);
+        let created = save(&mut store, data, 0).unwrap();
+        let mut updated = created.workspace;
+        updated.cycles[0].individual_plans[0].tasks.reverse();
+        updated.cycles[0].individual_plans[0].tasks[0].description = "Lösen wiederholen".into();
+        updated.cycles[0].individual_plans[0].tasks[0].arrow_count = Some(5000);
+        save(&mut store, updated.clone(), 1).unwrap();
+        drop(store);
+
+        let mut store = Store::open(&path).unwrap();
+        let persisted = store.load().unwrap();
+        assert_eq!(persisted.revision, 2);
+        assert_eq!(
+            persisted.workspace.cycles[0].individual_plans,
+            updated.cycles[0].individual_plans
+        );
+        assert!(
+            !document(&store.connection)
+                .unwrap()
+                .unwrap()
+                .payload
+                .contains("individualPlans")
+        );
+        let mut moved = persisted.workspace;
+        let task = moved.cycles[0].individual_plans[0].tasks.remove(0);
+        moved.cycles[1].individual_plans[0].tasks.push(task.clone());
+        assert!(matches!(
+            save(&mut store, moved.clone(), 1).unwrap_err().code,
+            ErrorCode::Conflict
+        ));
+        let saved = save(&mut store, moved, 2).unwrap();
+        assert_eq!(
+            store.load().unwrap().workspace.cycles[1].individual_plans[0].tasks,
+            vec![task]
+        );
+
+        let mut deleted = saved.workspace;
+        deleted.cycles[0].individual_plans.clear();
+        deleted.cycles[1].individual_plans[0].tasks.clear();
+        save(&mut store, deleted, 3).unwrap();
+        assert!(
+            store.load().unwrap().workspace.cycles[0]
+                .individual_plans
+                .is_empty()
+        );
+        let rows: i64 = store
+            .connection
+            .query_row(
+                "SELECT count(*) FROM individual_training_tasks",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    #[test]
+    fn invalid_individual_training_input_and_rows_are_rejected() {
+        let mut store = store();
+        let mut data = workspace();
+        data.cycles[0].individual_plans = individual_training::fixture_plans();
+        data.cycles[0].individual_plans[0].bow_class = "🏹".repeat(120);
+        save(&mut store, data.clone(), 0).unwrap();
+        let baseline = serde_json::to_value(&data).unwrap();
+        let invalid_fields = [
+            (
+                "/cycles/0/individualPlans/0/bowClass",
+                "🏹".repeat(121).into(),
+            ),
+            (
+                "/cycles/0/individualPlans/0/tasks/0/arrowCount",
+                5001.into(),
+            ),
+            (
+                "/cycles/0/individualPlans/0/tasks/0/description",
+                "\u{FEFF} ".into(),
+            ),
+            (
+                "/cycles/0/individualPlans/0/tasks/0/startDate",
+                "2026-02-29".into(),
+            ),
+            (
+                "/cycles/0/individualPlans/0/tasks/0/endDate",
+                "2026-07-01".into(),
+            ),
+        ];
+        for (path, value) in invalid_fields {
+            let mut input = baseline.clone();
+            *input.pointer_mut(path).unwrap() = value;
+            assert!(matches!(
+                save(&mut store, serde_json::from_value(input).unwrap(), 1)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::InvalidInput
+            ));
+        }
+        let mut duplicate_name = data.cycles[0].individual_plans[0].clone();
+        duplicate_name.id = "individual-second-archer".into();
+        duplicate_name.name = " Jörg\u{FEFF}".into();
+        duplicate_name.tasks.clear();
+        data.cycles[0].individual_plans.push(duplicate_name);
+        assert!(save(&mut store, data, 1).is_err());
+        assert_eq!(store.load().unwrap().revision, 1);
+
+        store.connection.execute(
+            "UPDATE individual_training_tasks SET status='unknown' WHERE id='individual-task-a'",
+            [],
+        ).unwrap();
+        assert!(matches!(
+            store.load().unwrap_err().code,
+            ErrorCode::InvalidStoredValue
+        ));
+    }
+
+    #[test]
+    fn failed_individual_training_restore_rolls_back_tables_and_recovery() {
+        let mut store = store();
+        let mut data = workspace();
+        let plans = individual_training::fixture_plans();
+        data.cycles[0].individual_plans = plans.clone();
+        save(&mut store, data, 0).unwrap();
+        store
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER fail_write BEFORE UPDATE ON documents
+             BEGIN SELECT RAISE(ABORT, 'simulated disk failure'); END;",
+            )
+            .unwrap();
+        assert!(store.restore(FIXTURE, 1).is_err());
+        let current = store.load().unwrap();
+        assert_eq!(current.revision, 1);
+        assert_eq!(current.workspace.cycles[0].individual_plans, plans);
+        assert!(store.recover(1).is_err());
+    }
+
+    #[test]
+    fn individual_training_migration_leaves_v7_unchanged_on_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v7.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        save(&mut store, workspace(), 0).unwrap();
+        store.restore(FIXTURE, 1).unwrap();
+        store
+            .connection
+            .execute_batch(
+                "DROP TABLE individual_training_tasks;
+                 DROP TABLE individual_training_plans;
+                 CREATE TABLE individual_training_tasks (sentinel TEXT);
+                 INSERT INTO individual_training_tasks VALUES ('keep');
+                 PRAGMA user_version=7;",
+            )
+            .unwrap();
+        drop(store);
+
+        assert!(Store::open(&path).is_err());
+        let connection = Connection::open(path).unwrap();
+        let (version, revision, recovery_count, plan_table_count, sentinel): (i64, i64, i64, i64, String) =
+            connection
+                .query_row(
+                    "SELECT (SELECT user_version FROM pragma_user_version),
+                            (SELECT revision FROM documents WHERE id=1),
+                            (SELECT count(*) FROM recovery),
+                            (SELECT count(*) FROM sqlite_schema WHERE name='individual_training_plans'),
+                            (SELECT sentinel FROM individual_training_tasks)",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                )
+                .unwrap();
+        assert_eq!(
+            (version, revision, recovery_count, plan_table_count),
+            (7, 2, 1, 0)
+        );
+        assert_eq!(sentinel, "keep");
     }
     #[test]
     fn content_pdf_survives_restart_shared_references_backup_and_recovery() {
@@ -2401,7 +2709,7 @@ mod tests {
                     .connection
                     .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
                     .unwrap(),
-                7
+                8
             );
         }
         std::fs::remove_file(path).unwrap();
@@ -2434,7 +2742,7 @@ mod tests {
                 .connection
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            7
+            8
         );
         let snapshot = restored.restore(&backup, 0).unwrap();
         assert_eq!(
@@ -2450,7 +2758,7 @@ mod tests {
     #[test]
     fn unknown_future_schema_is_not_reset() {
         let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch("PRAGMA user_version=8").unwrap();
+        connection.execute_batch("PRAGMA user_version=9").unwrap();
         assert!(Store::from_connection(connection).is_err());
     }
     #[test]

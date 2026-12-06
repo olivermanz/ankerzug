@@ -1,8 +1,9 @@
 <section class="panel export-controls">
   <h2>Export & Import</h2>
   <p>
-    Ein Makrozyklus-Paket enthält den vollständigen Plan und seine benötigten Vorlagen. Ein Import
-    erstellt eine separate Kopie. Ein vollständiges Backup bleibt separat verfügbar.
+    Ein Makrozyklus-Paket enthält den vollständigen Plan einschließlich Individualtraining und
+    benötigter Vorlagen. Ein Import erstellt eine separate Kopie. Ein vollständiges Backup bleibt
+    separat verfügbar.
   </p>
   <button (click)="openImport()" [disabled]="busy() || !planner.ready()">
     Makrozyklus-Paket importieren
@@ -65,7 +66,7 @@
       <button (click)="showPrint()" [disabled]="busy()">Druckansicht öffnen</button>
     </div>
     <p>
-      Markdown, CSV, PDF und die Druckansicht zeigen geplante Trainingsdaten. Kalendertermine
+      Markdown, CSV, PDF und die Druckansicht zeigen den gemeinsamen Trainingsplan. Kalendertermine
       verwenden lokale Uhrzeiten ohne Zeitzonenumrechnung; Wettkämpfe sind ganztägig. Ausgefallene
       und verschobene Ursprünge sind als abgesagt gekennzeichnet. Kalenderimport ersetzt keine
       laufende Synchronisierung.
@@ -82,6 +83,9 @@
       <p>
         {{ p.cycle.sessions.length }} Einheiten · {{ p.cycle.competitions.length }} Wettkämpfe ·
         {{ p.templates.length }} Vorlagen
+        @if (p.cycle.individualPlans?.length; as count) {
+          · {{ count }} Individualpläne
+        }
       </p>
       <p>
         {{ collisionCount(p) }} bestehende Kennungen überschneiden sich. Alle

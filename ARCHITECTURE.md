@@ -10,22 +10,21 @@ Ankerzug is a local desktop application built with Angular, Rust, and Tauri for 
 - Rust mappers translate between persistence models and business models.
 - SQLite with bundled rusqlite stores versioned workspace aggregates; see the implementation contract below.
 
-## Shared group-planning scope — 2026-10-07
+## Group and individual planning scope
 
-The target business model describes a shared group plan. Load profiles, arrow
-quantities, durations and free-text descriptions are planned instructions.
-Individual measurements,
+The business model describes a shared group plan and, within each macrocycle,
+optional plans for named archers. Load profiles, arrow quantities, durations and
+free-text descriptions are planned instructions. Individual measurements,
 performance/results evaluation, goal-achievement tracking and measured-load
-recommendations are outside scope. Session status describes the group appointment,
-not individual participation. Material scope is planned topics/shared equipment.
+recommendations are outside scope. Group session status describes the group
+appointment. Individual task status describes progress on a planned assignment.
+Material scope is planned topics/shared equipment.
 
 The weekly comparison and structured-goal UI has been removed. The strict v2
 serialization contract remains unchanged. Superseded fields and protection
 behavior are retained
 as compatibility details until a safe code adaptation. Preserve existing stored
-values, backups and recovery; do not remove fields from payloads merely because
-they are no longer product requirements. Future views and summaries use only the
-shared plan. Historic implementation records do not define the corrected target.
+values, backups and recovery. Group views and summaries use the shared plan.
 
 ## Retired weekly comparison and structured-goal features — 2026-10-07
 
@@ -210,7 +209,7 @@ and preview state. DataAccessService wraps only explicit typed IPC operations.
 Errors have `code` (`invalidInput`, `conflict`, `storage`, `invalidStoredValue`) and
 `message`. Deserialization errors from Tauri are normalized as transport failures.
 
-The current SQLite schema is `user_version=7`; business documents remain version 2.
+The current SQLite schema is `user_version=8`; business documents remain version 2.
 Backup container versions are independent. In the original SQLite `user_version=2` layout, the private
 `StoredDocument` validates schema, safe integer revision and business payload.
 A version-1 upgrade validates and converts every live and recovery document before
@@ -282,6 +281,44 @@ the prior BLOBs directly and stores the previous workspace metadata separately.
 Existing recovery rows retain their inline JSON bytes and remain readable.
 `recover_previous` restores the latest copy and saves the current state for
 recovery in turn. Any failed restore rolls back workspace and recovery together.
+
+## Individual training plans
+
+Each macrocycle may contain an ordered `individualPlans` collection. An archer
+plan has a string ID, a name unique within its macrocycle after trimming, a
+bow class of up to 120 Unicode characters, and one of the eight supported age
+classes. Names are matched case-sensitively. Tasks have their own IDs, use the
+existing session types, and carry a required description, optional start and
+end dates, and an optional integer planned arrow count from 0 to 5000. The
+task status is `open`, `started`, or `completed`, with new tasks defaulting
+to `open`. Task order follows the array, independently of dates. The overview
+derives date spans, active task counts, and warnings for dates outside the
+macrocycle. A task may have either date independently. If both are supplied,
+the start must be on or before the end.
+
+SQLite schema v8 adds private archer-plan and task tables. Rust hydrates the
+workspace from a consistent read, maps array order to stored ordinals, and uses
+the existing revision-checked transaction for writes. Backup and recovery
+serialize the complete business workspace, including the task order. Older
+workspaces and backups with an absent collection load as empty. Macrocycle
+packages containing archer plans use format 3, with versions 1 and 2 still
+supported for their original content. Imports assign fresh archer-plan and
+task IDs alongside the other imported IDs. The ZIP container and business
+data versions stay at 3 and 2 respectively.
+
+Angular selects the next cycle by the earliest start strictly after the
+source cycle ends. On confirmation, it moves open and started tasks as a
+single workspace write. Tasks retain their IDs, dates, and relative order.
+The destination profile wins a same-name match, and its existing tasks come
+before the moved tasks. The source retains its profiles and completed tasks.
+
+The dedicated A4 portrait PDF includes the archer's profile and ordered task
+details, with four writing lines per task. The date bounds default to the
+earliest known start and latest known end among open or started tasks. Filtering
+uses inclusive overlap. A task with one date uses that date for both endpoints.
+Tasks with neither date follow the undated checkbox. The default status selection
+includes open and started tasks. The export waits for successful persistence and
+opens the existing PDF viewer. Group-readable exports use the shared plan.
 
 ## MVP planning policy
 
@@ -594,16 +631,18 @@ and goal-achievement fields do not participate in these summaries. Periods overl
 phase intervals inclusively; competitions use their dates. Structured goals are
 not included in detail summaries. Derived views require no storage migration.
 
-## Version 1 macrocycle exchange and readable exports
+## Macrocycle exchange and readable exports
 
-A macrocycle package is `{ kind: "ankerzug-macrocycle", formatVersion: 1,
-dataVersion: 2, cycle: MacroCycle, templates: Template[] }`. Package versions are
-independent of product releases and backup versions. Include the complete cycle,
+A macrocycle package is `{ kind: "ankerzug-macrocycle", formatVersion,
+dataVersion: 2, cycle: MacroCycle, templates: Template[], games?: Game[] }`.
+Format 1 carries cycles without game closure or individual training plans.
+Format 2 adds game closure. Format 3 supports individual training plans and
+optional game closure. Package versions are independent of product releases
+and backup versions. Include the complete cycle,
 compatibility records, generation baselines/exclusions and templates referenced
 by mesocycle defaults. Copies already embedded in sessions remain independent.
 Rust deserializes strictly and validates this closed business-model aggregate;
 unknown versions/fields, malformed values and dangling references fail explicitly.
-Both existing backup readers and schema version 2 remain unchanged.
 
 Angular constructs an import preview, assigns fresh IDs to all imported entities
 and remaps main/target competitions, default templates, session phase/slot links,
