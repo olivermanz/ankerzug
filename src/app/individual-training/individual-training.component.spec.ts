@@ -189,6 +189,18 @@ describe('Individualtraining UI', () => {
     await click('Aufgabe 2 nach oben verschieben');
     const savedTasks = () => stored.workspace.cycles[0].individualPlans![0].tasks;
     expect(savedTasks().map(({ id }) => id)).toEqual(['Zweite Aufgabe', 'Erste Aufgabe']);
+    const dataTransfer = { setData: vi.fn(), effectAllowed: 'none', dropEffect: 'none' };
+    const drag = (name: string) =>
+      Object.assign(new Event(name, { bubbles: true, cancelable: true }), { dataTransfer });
+    const [first, second] = root.querySelectorAll('.task-row');
+    second.dispatchEvent(drag('dragstart'));
+    const enter = drag('dragenter');
+    first.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(dataTransfer.dropEffect).toBe('move');
+    first.dispatchEvent(drag('drop'));
+    await render();
+    expect(savedTasks().map(({ id }) => id)).toEqual(['Erste Aufgabe', 'Zweite Aufgabe']);
     await click('PDF Export');
     expect(field('Von').value).toBe('10.10.2026');
     expect(field('Bis').value).toBe('17.10.2026');
@@ -207,7 +219,7 @@ describe('Individualtraining UI', () => {
     expect(savedTasks()).toHaveLength(2);
     await click('Aufgabe 1 löschen');
     await click('Okay');
-    expect(savedTasks().map(({ id }) => id)).toEqual(['Erste Aufgabe']);
+    expect(savedTasks().map(({ id }) => id)).toEqual(['Zweite Aufgabe']);
     expect(document.activeElement).toBe(button('Aufgabe hinzufügen'));
     await click('← Zurück');
     await click('Käthe löschen');

@@ -159,6 +159,7 @@
                     draggable="true"
                     [class.drop-target]="dropTarget() === item.id"
                     (dragstart)="startDrag($event, item.id)"
+                    (dragenter)="dragOver($event, item.id)"
                     (dragover)="dragOver($event, item.id)"
                     (drop)="drop($event, index)"
                     (dragend)="endDrag()"
