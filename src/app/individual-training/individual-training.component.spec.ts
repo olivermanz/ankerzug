@@ -186,19 +186,32 @@ describe('Individualtraining UI', () => {
     );
     await render();
     await planner.settled();
+    const list = root.querySelector('.task-list')!;
+    const [first, second] = list.children;
+    expect(list.children).toHaveLength(2);
+    for (const card of [first, second]) {
+      expect(card.querySelector(':scope > button.task-card')).toBeTruthy();
+      expect(card.querySelectorAll(':scope > .task-actions > button > svg')).toHaveLength(3);
+    }
+    expect(button('Aufgabe 1 nach oben verschieben').disabled).toBe(true);
+    expect(button('Aufgabe 2 nach unten verschieben').disabled).toBe(true);
     await click('Aufgabe 2 nach oben verschieben');
     const savedTasks = () => stored.workspace.cycles[0].individualPlans![0].tasks;
     expect(savedTasks().map(({ id }) => id)).toEqual(['Zweite Aufgabe', 'Erste Aufgabe']);
+    expect(root.querySelector('[aria-label="Aufgabendetails"]')).toBeNull();
+    await click('Aufgabe 1 nach unten verschieben');
+    expect(savedTasks().map(({ id }) => id)).toEqual(['Erste Aufgabe', 'Zweite Aufgabe']);
+    expect(root.querySelector('[aria-label="Aufgabendetails"]')).toBeNull();
+    await click('Aufgabe 2 nach oben verschieben');
     const dataTransfer = { setData: vi.fn(), effectAllowed: 'none', dropEffect: 'none' };
     const drag = (name: string) =>
       Object.assign(new Event(name, { bubbles: true, cancelable: true }), { dataTransfer });
-    const [first, second] = root.querySelectorAll('.task-row');
-    second.dispatchEvent(drag('dragstart'));
+    first.dispatchEvent(drag('dragstart'));
     const enter = drag('dragenter');
-    first.dispatchEvent(enter);
+    second.dispatchEvent(enter);
     expect(enter.defaultPrevented).toBe(true);
     expect(dataTransfer.dropEffect).toBe('move');
-    first.dispatchEvent(drag('drop'));
+    second.dispatchEvent(drag('drop'));
     await render();
     expect(savedTasks().map(({ id }) => id)).toEqual(['Erste Aufgabe', 'Zweite Aufgabe']);
     await click('PDF Export');
@@ -215,8 +228,13 @@ describe('Individualtraining UI', () => {
     await vi.waitFor(() => expect(exportSessionPdf).toHaveBeenCalledOnce());
     await render();
     await click('Aufgabe 1 löschen');
+    expect(root.querySelector('dialog[open] h2')?.textContent).toBe('Aufgabe löschen');
+    expect(root.querySelector('[aria-label="Aufgabendetails"]')).toBeNull();
     await click('Abbrechen');
     expect(savedTasks()).toHaveLength(2);
+    await click(first.querySelector<HTMLButtonElement>('.task-card')!);
+    expect(field('Aufgabe').value).toBe('Erste Aufgabe');
+    await click('← Zurück');
     await click('Aufgabe 1 löschen');
     await click('Okay');
     expect(savedTasks().map(({ id }) => id)).toEqual(['Zweite Aufgabe']);
