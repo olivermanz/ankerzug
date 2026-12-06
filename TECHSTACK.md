@@ -158,6 +158,9 @@ The first MVP provides pnpm scripts for frontend development/builds, Tauri devel
 - Reuse the approved jsPDF/Noto Sans renderer and Rust-only tauri-plugin-dialog
   for macrocycle/template packages, Markdown, CSV, ICS and plan PDFs; no new dependencies.
   Native Open/Save dialogs select the only paths read/written, with a 20 MB limit.
+- Individual training PDFs reuse jsPDF, the bundled Noto Sans font, and the shared
+  PDF viewer. Archer plans and tasks use the existing bundled SQLite and
+  revision-checked workspace commands.
 - Print the Angular plan view through `window.print()` in the native webview;
   Tauri's Rust print API is macOS-only in the pinned version. Use print CSS and
   validate actual dialogs/output separately on Windows, macOS and Linux.

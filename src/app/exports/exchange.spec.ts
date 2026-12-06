@@ -24,6 +24,59 @@ describe('macrocycle exchange', () => {
     p.cycle.name = 'Changed';
     expect(c.name).not.toBe('Changed');
   });
+  it('round-trips individual plans and task order with fresh IDs in format 3', () => {
+    const w = workspace();
+    const cycle = w.cycles[0];
+    cycle.individualPlans = [];
+    const oldPacket = macroCyclePackage(cycle, w.templates);
+    expect(oldPacket.formatVersion).toBe(1);
+    expect(oldPacket.cycle.individualPlans).toBeUndefined();
+    cycle.individualPlans = [
+      {
+        id: 'archer',
+        name: 'Saskia',
+        bowClass: 'Recurve',
+        ageClass: 'schuetze',
+        tasks: [
+          {
+            id: 'later-task',
+            startDate: '2026-10-25',
+            endDate: null,
+            arrowCount: 0,
+            sessionType: 'ET',
+            description: 'Ankern üben',
+            status: 'started',
+          },
+          {
+            id: 'earlier-task',
+            startDate: null,
+            endDate: '2026-10-12',
+            arrowCount: null,
+            sessionType: 'BAT',
+            description: 'Stand prüfen',
+            status: 'open',
+          },
+        ],
+      },
+    ];
+    const packet = macroCyclePackage(cycle, w.templates);
+    expect(packet.formatVersion).toBe(3);
+    expect(() => importPreview(w, { ...packet, formatVersion: 2 })).toThrow('Nicht unterstütztes');
+    const preview = importPreview(w, packet);
+    const imported = projectedImport(w, preview).cycles.at(-1)!.individualPlans![0];
+    const original = cycle.individualPlans[0];
+    const remapped = (id: string) => preview.mappings.find(({ before }) => before === id)?.after;
+    expect(imported).toEqual({
+      ...original,
+      id: remapped(original.id),
+      tasks: original.tasks.map((task) => ({ ...task, id: remapped(task.id) })),
+    });
+    expect(imported.id).not.toBe(original.id);
+    expect(imported.tasks.map((task) => task.id)).not.toEqual(
+      original.tasks.map((task) => task.id),
+    );
+    expect(w.cycles).toHaveLength(1);
+  });
   it('previews colliding IDs, remaps relationships/origins and preserves compatibility values', () => {
     const w = workspace(),
       c = w.cycles[0];

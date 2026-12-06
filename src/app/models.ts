@@ -143,6 +143,39 @@ export interface RegenerationPreview {
   source: string;
   rows: RegenerationRow[];
 }
+export const INDIVIDUAL_TRAINING_AGE_CLASS_LABELS = {
+  schuelerC: 'Schüler C',
+  schuelerB: 'Schüler B',
+  schuelerA: 'Schüler A',
+  jugend: 'Jugend',
+  junioren: 'Junioren',
+  schuetze: 'Schütze',
+  master: 'Master',
+  senior: 'Senior',
+} as const;
+export const INDIVIDUAL_TRAINING_STATUS_LABELS = {
+  open: 'Offen',
+  started: 'Begonnen',
+  completed: 'Abgeschlossen',
+} as const;
+export type IndividualTrainingAgeClass = keyof typeof INDIVIDUAL_TRAINING_AGE_CLASS_LABELS;
+export type IndividualTrainingStatus = keyof typeof INDIVIDUAL_TRAINING_STATUS_LABELS;
+export interface IndividualTrainingTask {
+  id: string;
+  startDate: string | null;
+  endDate: string | null;
+  arrowCount: number | null;
+  description: string;
+  sessionType: SessionType;
+  status: IndividualTrainingStatus;
+}
+export interface IndividualTrainingPlan {
+  id: string;
+  name: string;
+  bowClass: string;
+  ageClass: IndividualTrainingAgeClass;
+  tasks: IndividualTrainingTask[];
+}
 export interface MacroCycle {
   id: string;
   name: string;
@@ -166,6 +199,7 @@ export interface MacroCycle {
   slots: TrainingSlot[];
   sessions: Session[];
   exclusions: string[];
+  individualPlans?: IndividualTrainingPlan[];
 }
 export interface Template {
   sessionType: SessionType;

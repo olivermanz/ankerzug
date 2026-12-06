@@ -1,9 +1,15 @@
 import { gameErrors, gameReferenceErrors } from './games/games';
 import {
+  IndividualTrainingTaskDraft,
+  individualTrainingProfileError,
+  validIndividualTrainingId,
+} from './individual-training/individual-training';
+import {
   GenerationBaseline,
   MESOCYCLE_COLORS,
   AREAS,
   SESSION_TYPES,
+  INDIVIDUAL_TRAINING_STATUS_LABELS,
   PERIOD_TYPES,
   POLICIES,
   WEEK_PROFILES,
@@ -31,6 +37,24 @@ export function validDate(date: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '0001-01-01') return false;
   const time = Date.parse(date + 'T00:00:00Z');
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date;
+}
+export function individualTrainingTaskError(task: IndividualTrainingTaskDraft): string | null {
+  if (!validIndividualTrainingId(task.id)) return 'Ungültige Kennung der Aufgabe.';
+  if (!task.description.trim()) return 'Bitte eine Aufgabe beschreiben.';
+  if (!task.sessionType || !SESSION_TYPES.includes(task.sessionType))
+    return 'Bitte einen Einheitentyp auswählen.';
+  if (!Object.hasOwn(INDIVIDUAL_TRAINING_STATUS_LABELS, task.status))
+    return 'Bitte einen gültigen Aufgabenstatus auswählen.';
+  if (task.arrowCount !== null && !integer(task.arrowCount, 0, 5000))
+    return 'Die Pfeilzahl muss eine ganze Zahl zwischen 0 und 5000 sein.';
+  if (
+    (task.startDate !== null && !validDate(task.startDate)) ||
+    (task.endDate !== null && !validDate(task.endDate))
+  )
+    return 'Bitte gültige Aufgabendaten eingeben.';
+  if (task.startDate !== null && task.endDate !== null && task.startDate > task.endDate)
+    return 'Das Ende der Aufgabe darf nicht vor ihrem Beginn liegen.';
+  return null;
 }
 export function localDate(now = new Date()): string {
   const year = now.getFullYear().toString().padStart(4, '0');
@@ -685,6 +709,15 @@ export function validateCycle(c: MacroCycle): string[] {
       errors.push('Einheit verweist auf fehlende Phase oder Slot.');
     errors.push(...validateContents(s.contents));
   }
+  const plans = c.individualPlans ?? [];
+  for (const plan of plans) {
+    const profileError = individualTrainingProfileError(plan, plans);
+    if (profileError) errors.push(profileError);
+    for (const task of plan.tasks) {
+      const taskError = individualTrainingTaskError(task);
+      if (taskError) errors.push(taskError);
+    }
+  }
   return errors;
 }
 export function validateContents(contents: Content[]): string[] {
@@ -706,7 +739,16 @@ export function validateContents(contents: Content[]): string[] {
   );
 }
 export function validateWorkspace(w: Workspace): string[] {
+  const individualTrainingIds = w.cycles.flatMap((cycle) =>
+    (cycle.individualPlans ?? []).flatMap((plan) => [
+      plan.id,
+      ...plan.tasks.map((task) => task.id),
+    ]),
+  );
   return [
+    ...(new Set(individualTrainingIds).size !== individualTrainingIds.length
+      ? ['Individualtraining enthält doppelte Kennungen.']
+      : []),
     ...gameErrors(w.games ?? []),
     ...gameReferenceErrors(w),
     ...w.cycles.flatMap(validateCycle),

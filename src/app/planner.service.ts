@@ -29,6 +29,8 @@ import {
   Competition,
   Content,
   id,
+  IndividualTrainingPlan,
+  IndividualTrainingTask,
   MacroCycle,
   MesoCycle,
   Occurrence,
@@ -50,6 +52,7 @@ import {
   captureOriginalPlan,
   applyTemplate,
   generatePreview,
+  individualTrainingTaskError,
   newContent,
   nextOffset,
   sequenceContents,
@@ -62,6 +65,13 @@ import { ContentPreview } from './content-planning';
 import { DataAccessService } from './data-access.service';
 import { projectedTimeline, TimelinePreview } from './timeline';
 import { applyRegeneration, regenerationPreview } from './regeneration';
+import {
+  individualTrainingProfileError,
+  nextIndividualTrainingCycle,
+  projectIndividualTrainingTransfer,
+  reorderIndividualTrainingTasks,
+} from './individual-training/individual-training';
+import type { IndividualTrainingPdfOptions } from './pdf/individual-training-pdf-options';
 @Injectable({ providedIn: 'root' })
 export class PlannerService {
   private readonly access = inject(DataAccessService);
@@ -618,6 +628,111 @@ export class PlannerService {
     for (const game of removed)
       for (const attachment of game.attachments) this.pendingAttachmentBytes.delete(attachment.id);
     this.changed();
+  }
+  private individualTrainingCycle(cycleId: string): MacroCycle {
+    const cycle = this.workspace().cycles.find((candidate) => candidate.id === cycleId);
+    if (!cycle) throw new Error('Makrozyklus fehlt.');
+    return cycle;
+  }
+  private individualTrainingPlan(cycleId: string, planId: string): IndividualTrainingPlan {
+    const plan = this.individualTrainingCycle(cycleId).individualPlans?.find(
+      (candidate) => candidate.id === planId,
+    );
+    if (!plan) throw new Error('Individualplan fehlt.');
+    return plan;
+  }
+  saveIndividualTrainingProfile(
+    cycleId: string,
+    profile: Omit<IndividualTrainingPlan, 'tasks'>,
+  ): void {
+    const cycle = this.individualTrainingCycle(cycleId);
+    const plans = cycle.individualPlans ?? [];
+    const error = individualTrainingProfileError(profile, plans);
+    if (error) throw new Error(error);
+    const normalized = { ...profile, name: profile.name.trim() };
+    const existing = plans.find((plan) => plan.id === profile.id);
+    if (existing) {
+      if (
+        existing.name === normalized.name &&
+        existing.bowClass === normalized.bowClass &&
+        existing.ageClass === normalized.ageClass
+      )
+        return;
+      Object.assign(existing, normalized);
+    } else {
+      cycle.individualPlans = [...plans, { ...normalized, tasks: [] }];
+    }
+    this.saveIndividualTrainingChange();
+  }
+  deleteIndividualTrainingPlan(cycleId: string, planId: string): void {
+    const cycle = this.individualTrainingCycle(cycleId);
+    const plans = cycle.individualPlans ?? [];
+    const remaining = plans.filter((plan) => plan.id !== planId);
+    if (remaining.length === plans.length) return;
+    if (remaining.length) cycle.individualPlans = remaining;
+    else delete cycle.individualPlans;
+    this.saveIndividualTrainingChange();
+  }
+  saveIndividualTrainingTask(cycleId: string, planId: string, task: IndividualTrainingTask): void {
+    const plan = this.individualTrainingPlan(cycleId, planId);
+    const error = individualTrainingTaskError(task);
+    if (error) throw new Error(error);
+    const index = plan.tasks.findIndex((candidate) => candidate.id === task.id);
+    if (index < 0) plan.tasks.push({ ...task });
+    else plan.tasks[index] = { ...task };
+    this.saveIndividualTrainingChange();
+  }
+  deleteIndividualTrainingTask(cycleId: string, planId: string, taskId: string): void {
+    const plan = this.individualTrainingPlan(cycleId, planId);
+    const tasks = plan.tasks.filter((task) => task.id !== taskId);
+    if (tasks.length === plan.tasks.length) return;
+    plan.tasks = tasks;
+    this.saveIndividualTrainingChange();
+  }
+  reorderIndividualTrainingTask(
+    cycleId: string,
+    planId: string,
+    taskId: string,
+    index: number,
+  ): void {
+    const plan = this.individualTrainingPlan(cycleId, planId);
+    const reordered = reorderIndividualTrainingTasks(plan.tasks, taskId, index);
+    if (!reordered) return;
+    plan.tasks = reordered;
+    this.saveIndividualTrainingChange();
+  }
+  async transferIndividualTrainingTasks(cycleId: string, destinationId: string): Promise<number> {
+    const cycle = this.individualTrainingCycle(cycleId);
+    const destination = nextIndividualTrainingCycle(cycle, this.workspace().cycles);
+    if (destination?.id !== destinationId)
+      throw new Error('Der nächste Makrozyklus hat sich geändert. Bitte erneut prüfen.');
+    const { sourcePlans, destinationPlans, moved } = projectIndividualTrainingTransfer(
+      cycle,
+      destination,
+    );
+    if (!moved) return 0;
+    cycle.individualPlans = sourcePlans;
+    destination.individualPlans = destinationPlans;
+    this.changed();
+    await this.settled();
+    return moved;
+  }
+  async exportIndividualTrainingPdf(
+    cycleId: string,
+    planId: string,
+    options: IndividualTrainingPdfOptions,
+  ): Promise<void> {
+    await this.settled();
+    const plan = structuredClone(this.individualTrainingPlan(cycleId, planId));
+    const { createIndividualTrainingPdf, individualTrainingPdfFilename } =
+      await import('./pdf/individual-training-pdf');
+    const document = createIndividualTrainingPdf(plan, options);
+    const bytes = Array.from(new Uint8Array(document.output('arraybuffer')));
+    await this.access.exportSessionPdf(individualTrainingPdfFilename(plan), bytes);
+  }
+  private saveIndividualTrainingChange(): void {
+    this.changed();
+    void this.flush();
   }
   async attachGamePdfs(game: Game): Promise<void> {
     await this.settled();

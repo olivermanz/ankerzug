@@ -27,9 +27,10 @@ Their removal does not authorize changes to product scope or compatibility.
 Read the relevant sections before changing behavior. Keep these documents
 consistent with implementation decisions. Record a technology decision in
 TECHSTACK.md before introducing a technology outside its approved boundaries.
-Distinguish historical implementation notes from current contracts: SQLite schema
-v6 stores business-data v2 and separate local app preferences, while backup and exchange formats have independent
-versions. Follow the explicit migration and normalization policies in
+Distinguish historical implementation notes from current contracts. SQLite schema
+v8 stores business-data v2, individual training tables, and separate local app
+preferences. Backup and exchange formats have independent versions.
+Follow the explicit migration and normalization policies in
 ARCHITECTURE.md; preservation requirements do not prohibit those documented
 transformations or require readable exports to contain retired compatibility data.
 For template/game import changes, also read [TEMPLATE_IMPORT_FORMAT.md](TEMPLATE_IMPORT_FORMAT.md)
@@ -117,8 +118,9 @@ paths. Roles inherit session model settings and permissions.
   transactional v1 conversion and both legacy JSON readers. Follow ARCHITECTURE.md
   for compatibility contracts and EXPLORATORY_TESTING.md for acceptance. Include
   configured holidays and recovery periods in planning.
-- The corrected scope is shared group planning. Keep planned load profiles,
-  quantities, free-text descriptions and organizational appointment status. Do not
+- The scope covers shared group planning and individual task planning within a
+  macrocycle. Keep planned load profiles, quantities, free-text descriptions,
+  organizational appointment status, and individual assignment status. Do not
   introduce individual measurements, performance/results evaluation,
   goal-achievement tracking or recommendations based on measured training load.
   The weekly comparison and structured-goal features are retired; keep their

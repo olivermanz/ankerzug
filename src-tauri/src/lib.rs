@@ -3,6 +3,7 @@ mod backup;
 mod exploration;
 mod games;
 mod help;
+mod individual_training;
 mod legacy;
 mod mcp;
 mod models;

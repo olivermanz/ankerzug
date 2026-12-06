@@ -233,6 +233,51 @@ pub struct MacroCycle {
     pub slots: Vec<TrainingSlot>,
     pub sessions: Vec<Session>,
     pub exclusions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub individual_plans: Vec<IndividualTrainingPlan>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IndividualTrainingPlan {
+    pub id: String,
+    pub name: String,
+    pub bow_class: String,
+    pub age_class: IndividualTrainingAgeClass,
+    pub tasks: Vec<IndividualTrainingTask>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IndividualTrainingTask {
+    pub id: String,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub arrow_count: Option<u32>,
+    pub description: String,
+    pub session_type: SessionType,
+    pub status: IndividualTrainingStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum IndividualTrainingAgeClass {
+    SchuelerC,
+    SchuelerB,
+    SchuelerA,
+    Jugend,
+    Junioren,
+    Schuetze,
+    Master,
+    Senior,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum IndividualTrainingStatus {
+    Open,
+    Started,
+    Completed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

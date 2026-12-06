@@ -4,7 +4,7 @@ import { isManualSession, manualOccurrenceKey, validateWorkspace } from '../plan
 
 export interface MacroCyclePackage {
   kind: 'ankerzug-macrocycle';
-  formatVersion: 1 | 2;
+  formatVersion: 1 | 2 | 3;
   dataVersion: 2;
   cycle: MacroCycle;
   templates: Template[];
@@ -25,14 +25,16 @@ export function macroCyclePackage(
   const used = new Set(cycle.mesocycles.map((phase) => phase.defaultTemplateId));
   const selected = templates.filter((template) => used.has(template.id));
   const closedGames = gameClosure({ cycles: [cycle], templates: selected }, games);
-  return structuredClone({
+  const packet = structuredClone<MacroCyclePackage>({
     ...(closedGames.length ? { games: closedGames } : {}),
     kind: 'ankerzug-macrocycle',
-    formatVersion: closedGames.length ? 2 : 1,
+    formatVersion: cycle.individualPlans?.length ? 3 : closedGames.length ? 2 : 1,
     dataVersion: 2,
     cycle,
     templates: selected,
   });
+  if (!packet.cycle.individualPlans?.length) delete packet.cycle.individualPlans;
+  return packet;
 }
 function gameClosure(workspace: Workspace, games: Game[]): Game[] {
   const ids = new Set(
@@ -79,8 +81,9 @@ export function importPreview(
 ): ImportPreview {
   if (
     source.kind !== 'ankerzug-macrocycle' ||
-    ![1, 2].includes(source.formatVersion) ||
+    ![1, 2, 3].includes(source.formatVersion) ||
     (source.formatVersion === 1 && !!source.games?.length) ||
+    (source.formatVersion < 3 && !!source.cycle.individualPlans?.length) ||
     source.dataVersion !== 2
   )
     throw new Error('Nicht unterstütztes Makrozyklus-Paket.');
@@ -128,6 +131,10 @@ export function importPreview(
   c.goals.forEach((item) => {
     item.id = ref(item.id)!;
     if (item.scope !== 'week') item.reference = ref(item.reference)!;
+  });
+  c.individualPlans?.forEach((plan) => {
+    plan.id = ref(plan.id)!;
+    plan.tasks.forEach((task) => (task.id = ref(task.id)!));
   });
   c.sessions.forEach((item) => {
     const nextId = ref(item.id)!;
