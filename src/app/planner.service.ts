@@ -1003,7 +1003,7 @@ export class PlannerService {
     const snapshot = await this.access.recover(this.revision);
     this.acceptRestore(snapshot);
   }
-  async restoreSelected(confirm: (counts: BackupCounts) => boolean): Promise<boolean> {
+  async restoreSelected(confirm: (counts: BackupCounts) => Promise<boolean>): Promise<boolean> {
     const selected = await this.access.selectBackup();
     if (!selected) return false;
     if (selected.kind === 'legacy') {
@@ -1016,11 +1016,11 @@ export class PlannerService {
         throw new Error('Ungültiges oder inkompatibles Backup.');
       }
       if (
-        !confirm({
+        !(await confirm({
           cycles: parsed.workspace.cycles.length,
           templates: parsed.workspace.templates.length,
           games: parsed.workspace.games?.length ?? 0,
-        })
+        }))
       )
         return false;
       await this.restore(selected.contents);
@@ -1028,7 +1028,7 @@ export class PlannerService {
     }
     let applied = false;
     try {
-      if (!confirm(selected)) return false;
+      if (!(await confirm(selected))) return false;
       for (const pdf of selected.pdfs) {
         const bytes = await this.access.readBackupPdf(selected.token, pdf.id);
         const attachment = { filename: pdf.filename, bytes };

@@ -2006,6 +2006,21 @@
 @if (restoringBackup()) {
   <span class="backup-restore-status" role="status">Backup wird wiederhergestellt …</span>
 }
+<dialog
+  #workspaceDialog
+  class="manual-session-dialog"
+  aria-labelledby="workspace-confirmation-title"
+  aria-describedby="workspace-confirmation-message"
+>
+  <h2 id="workspace-confirmation-title">Änderung bestätigen</h2>
+  <p id="workspace-confirmation-message">{{ workspaceConfirmation() }}</p>
+  <div class="actions">
+    <button type="button" autofocus (click)="workspaceDialog.close()">Abbrechen</button>
+    <button type="button" class="primary" (click)="workspaceDialog.close('confirm')">
+      Bestätigen
+    </button>
+  </div>
+</dialog>
 <datalist id="disciplines">
   <option>Halle</option>
   <option>WA im Freien</option>
