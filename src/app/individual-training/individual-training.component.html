@@ -180,30 +180,43 @@
                       <span class="task-description">{{ item.description }}</span>
                       <span class="task-status">{{ statusLabels[item.status] }}</span>
                     </button>
-                    <div class="actions task-actions">
+                    <div
+                      class="task-actions"
+                      role="group"
+                      [attr.aria-label]="'Aktionen für Aufgabe ' + (index + 1)"
+                    >
                       <button
                         type="button"
+                        title="Nach oben verschieben"
                         [attr.aria-label]="'Aufgabe ' + (index + 1) + ' nach oben verschieben'"
                         [disabled]="index === 0"
                         (click)="openItem.focus(); reorder(item.id, index - 1)"
                       >
-                        ↑
+                        <svg aria-hidden="true" viewBox="0 0 24 24">
+                          <path d="M12 19V5m-6 6 6-6 6 6" />
+                        </svg>
                       </button>
                       <button
                         type="button"
+                        title="Nach unten verschieben"
                         [attr.aria-label]="'Aufgabe ' + (index + 1) + ' nach unten verschieben'"
                         [disabled]="index === plan.tasks.length - 1"
                         (click)="openItem.focus(); reorder(item.id, index + 1)"
                       >
-                        ↓
+                        <svg aria-hidden="true" viewBox="0 0 24 24">
+                          <path d="M12 5v14m-6-6 6 6 6-6" />
+                        </svg>
                       </button>
                       <button
                         type="button"
                         class="danger-button"
+                        title="Aufgabe löschen"
                         [attr.aria-label]="'Aufgabe ' + (index + 1) + ' löschen'"
                         (click)="confirmTaskDeletion(plan, item)"
                       >
-                        Löschen
+                        <svg aria-hidden="true" viewBox="0 0 24 24">
+                          <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+                        </svg>
                       </button>
                     </div>
                   </li>
