@@ -10,6 +10,7 @@ import {
   AREAS,
   SESSION_TYPES,
   INDIVIDUAL_TRAINING_STATUS_LABELS,
+  IndividualTrainingTask,
   PERIOD_TYPES,
   POLICIES,
   WEEK_PROFILES,
@@ -40,7 +41,8 @@ export function validDate(date: string): boolean {
 }
 export function individualTrainingTaskError(task: IndividualTrainingTaskDraft): string | null {
   if (!validIndividualTrainingId(task.id)) return 'Ungültige Kennung der Aufgabe.';
-  if (!task.description.trim()) return 'Bitte eine Aufgabe beschreiben.';
+  if (typeof task.title !== 'string' || !task.title.trim()) return 'Bitte einen Titel eingeben.';
+  if (Array.from(task.title).length > 120) return 'Der Titel darf höchstens 120 Zeichen enthalten.';
   if (!task.sessionType || !SESSION_TYPES.includes(task.sessionType))
     return 'Bitte einen Einheitentyp auswählen.';
   if (!Object.hasOwn(INDIVIDUAL_TRAINING_STATUS_LABELS, task.status))
@@ -69,17 +71,42 @@ export const dayNumber = (date: string): number => Date.parse(date + 'T00:00:00Z
 export const dateAt = (day: number): string => new Date(day * DAY).toISOString().slice(0, 10);
 export const dayCount = (start: string, end: string): number =>
   dayNumber(end) - dayNumber(start) + 1;
-export function newCycle(planning = defaultPlanning()): MacroCycle {
+
+export function individualTrainingTaskDatePreset(
+  cycleStart: string,
+  tasks: readonly IndividualTrainingTask[],
+  weeks: 1 | 2 | 4,
+): { startDate: string; endDate: string } | null {
+  let startDate = cycleStart;
+  for (let index = tasks.length - 1; index >= 0; index--) {
+    const endDate = tasks[index].endDate;
+    if (endDate !== null) {
+      startDate = endDate;
+      break;
+    }
+  }
+  if (!validDate(startDate)) return null;
+  const endDate = dateAt(dayNumber(startDate) + weeks * 7);
+  return validDate(endDate) ? { startDate, endDate } : null;
+}
+
+export function newCycle(planning = defaultPlanning(), startDate = '2026-09-28'): MacroCycle {
+  const end = new Date(dayNumber(startDate) * DAY);
+  const startDay = end.getUTCDate();
+  // Day zero of the following month is the target month's last day.
+  end.setUTCMonth(end.getUTCMonth() + 7, 0);
+  end.setUTCDate(Math.min(startDay, end.getUTCDate()));
+  const endDate = end.getUTCFullYear() > 9999 ? '9999-12-31' : end.toISOString().slice(0, 10);
   const competitionId = id();
   return {
     id: id(),
     name: '',
-    startDate: '2026-09-28',
+    startDate,
     athlete: '',
     discipline: 'Halle',
     ageClass: '',
     goal: '',
-    endDate: '2026-12-06',
+    endDate,
     mainCompetitionId: competitionId,
     planning: structuredClone(planning),
     weeks: [],
@@ -90,7 +117,7 @@ export function newCycle(planning = defaultPlanning()): MacroCycle {
       {
         id: competitionId,
         name: '',
-        date: '2026-12-06',
+        date: endDate,
         priority: 'A',
         location: '',
       },

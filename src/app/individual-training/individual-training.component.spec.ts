@@ -11,6 +11,7 @@ const task = (
   fields: Partial<IndividualTrainingTask> = {},
 ): IndividualTrainingTask => ({
   id,
+  title: id,
   description: id,
   arrowCount: 0,
   startDate: '2026-10-10',
@@ -94,6 +95,8 @@ describe('Individualtraining UI', () => {
     });
     const source = newCycle();
     source.name = 'Halle';
+    source.endDate = '2026-12-06';
+    source.competitions[0].date = source.endDate;
     source.competitions[0].name = 'Landesmeisterschaft';
     stored = { revision: 1, workspace: { cycles: [source], templates: [] } };
     save = vi.fn(async (input: SaveInput) => {
@@ -138,26 +141,64 @@ describe('Individualtraining UI', () => {
     await click('Schützen anlegen');
   }
 
-  it('immediately saves valid task fields, preserves zero and requires explicit discard for invalid edits', async () => {
+  it('requires explicit creation, then autosaves valid edits and preserves zero', async () => {
     await addArcher();
     const savedPlan = () => stored.workspace.cycles[0].individualPlans![0];
     expect(savedPlan()).toMatchObject({ name: 'Käthe', ageClass: 'master' });
     expect(savedPlan().tasks).toEqual([]);
+    save.mockClear();
+
     await click('Aufgabe hinzufügen');
-    await fill('Aufgabe', 'Videoablauf besprechen');
-    expect(savedPlan().tasks).toEqual([]);
+    expect(root.querySelector('[aria-label="Aufgabendetails"] .section-heading button')).toBeNull();
+    await click('Speichern');
+    expect(root.querySelector('[role=alert]')?.textContent).toContain('Einheitentyp');
+    await fill('Beschreibung (optional)', 'Entwurf');
     await fill('Einheitentyp', 'ET');
+    expect(save).not.toHaveBeenCalled();
+    await click('Abbrechen');
+    expect(savedPlan().tasks).toEqual([]);
+    expect(document.activeElement).toBe(button('Aufgabe hinzufügen'));
+
+    await click('Aufgabe hinzufügen');
+    expect(field('Beschreibung (optional)').value).toBe('');
+    expect(field('Titel').value).toBe('Aufgabe');
+    await fill('Titel', '  ');
+    await click('Speichern');
+    expect(root.querySelector('[role=alert]')?.textContent).toContain('Titel eingeben');
+    await fill('Titel', 'x'.repeat(121));
+    await click('Speichern');
+    expect(root.querySelector('[role=alert]')?.textContent).toContain('120');
+    await fill('Titel', 'Videoanalyse');
+    await fill('Einheitentyp', 'ET');
+    expect(save).not.toHaveBeenCalled();
+    await click('Speichern');
+    expect(save).toHaveBeenCalledOnce();
+    expect(savedPlan().tasks).toHaveLength(1);
     expect(savedPlan().tasks[0]).toMatchObject({
-      description: 'Videoablauf besprechen',
+      title: 'Videoanalyse',
+      description: '',
       status: 'open',
       startDate: null,
       endDate: null,
       arrowCount: null,
     });
+    expect(document.activeElement).toBe(button('Aufgabe hinzufügen'));
+    const savedCard = root.querySelector<HTMLButtonElement>('.task-card')!;
+    expect(savedCard.querySelector('strong')?.textContent).toBe('Videoanalyse');
+    expect(savedCard.querySelector('.task-description')).toBeNull();
+    await click(savedCard);
+    expect(field('Titel').value).toBe('Videoanalyse');
+    await fill('Beschreibung (optional)', 'Videoablauf besprechen');
+    expect(savedPlan().tasks[0].description).toBe('Videoablauf besprechen');
+    await fill('Beschreibung (optional)', '');
+    expect(savedPlan().tasks[0].description).toBe('');
+    expect(root.querySelector('.task-form-actions')).toBeNull();
     await fill('Pfeilzahl', '0');
     await fill('Beginn', '01.09.2026');
     await fill('Status', 'started');
+    await fill('Titel', 'Videoauswertung');
     expect(savedPlan().tasks[0]).toMatchObject({
+      title: 'Videoauswertung',
       arrowCount: 0,
       startDate: '2026-09-01',
       status: 'started',
@@ -168,10 +209,50 @@ describe('Individualtraining UI', () => {
     expect(root.querySelector('[role=alert]')?.textContent).toContain('5000');
     await click('Ungültige Eingaben verwerfen');
     expect(root.querySelector('.task-card')?.textContent).toContain('Pfeilzahl 0');
-    expect(document.activeElement).toBe(button('Aufgabe hinzufügen'));
+    expect(document.activeElement).toBe(savedCard);
     await click('← Zurück');
     expect(document.activeElement).toBe(button('Schützen hinzufügen'));
     expect(root.querySelector('.archer-warnings')?.textContent).toContain('vor dem Makrozyklus');
+  });
+
+  it('offers date presets only when adding and uses the last available end date in list order', async () => {
+    await addArcher();
+    const cycle = planner.workspace().cycles[0];
+    const plan = cycle.individualPlans![0];
+    const addTask = (item: IndividualTrainingTask) =>
+      planner.saveIndividualTrainingTask(cycle.id, plan.id, item);
+    addTask(task('Nur Beginn', { endDate: null }));
+    await render();
+
+    await click('Aufgabe hinzufügen');
+    await click('+1W');
+    expect(field('Beginn').value).toBe('28.09.2026');
+    expect(field('Ende').value).toBe('05.10.2026');
+    await click('Abbrechen');
+
+    addTask(task('Späteres Enddatum', { endDate: '2026-11-18' }));
+    addTask(task('Letztes Enddatum in der Liste', { startDate: null, endDate: '2026-10-24' }));
+    addTask(task('Ohne Datum', { startDate: null, endDate: null }));
+    await render();
+    await click('Aufgabe hinzufügen');
+    await click('+2W');
+    expect(field('Beginn').value).toBe('24.10.2026');
+    expect(field('Ende').value).toBe('07.11.2026');
+    await click('+4W');
+    expect(field('Beginn').value).toBe('24.10.2026');
+    expect(field('Ende').value).toBe('21.11.2026');
+    await fill('Beschreibung (optional)', 'Neue Aufgabe');
+    await fill('Einheitentyp', 'ET');
+    await click('Speichern');
+    await planner.settled();
+    expect(stored.workspace.cycles[0].individualPlans![0].tasks.at(-1)).toMatchObject({
+      description: 'Neue Aufgabe',
+      startDate: '2026-10-24',
+      endDate: '2026-11-21',
+    });
+    expect(root.querySelector('.task-date-presets')).toBeNull();
+    await click(root.querySelector<HTMLButtonElement>('.task-card')!);
+    expect(root.querySelector('.task-date-presets')).toBeNull();
   });
 
   it('reorders independently of dates, prepares PDF options, and requires deletion confirmation', async () => {
@@ -233,7 +314,7 @@ describe('Individualtraining UI', () => {
     await click('Abbrechen');
     expect(savedTasks()).toHaveLength(2);
     await click(first.querySelector<HTMLButtonElement>('.task-card')!);
-    expect(field('Aufgabe').value).toBe('Erste Aufgabe');
+    expect(field('Beschreibung (optional)').value).toBe('Erste Aufgabe');
     await click('← Zurück');
     await click('Aufgabe 1 löschen');
     await click('Okay');
@@ -272,7 +353,10 @@ describe('Individualtraining UI', () => {
   });
 
   it('moves pending tasks in one save after confirmation and preserves the matched profile', async () => {
-    expect(button('Aufgaben übernehmen').disabled).toBe(true);
+    const transferLabel = 'Aufgaben in den nächsten Makrozyklus übernehmen';
+    const transferHint = () => root.querySelector('#individual-transfer-requirement');
+    expect(button(transferLabel).disabled).toBe(true);
+    expect(transferHint()?.textContent).toContain('am Enddatum dieses Zyklus oder später');
     await addArcher();
     const source = planner.workspace().cycles[0];
     const sourcePlan = source.individualPlans![0];
@@ -284,7 +368,7 @@ describe('Individualtraining UI', () => {
     );
     const destination = newCycle();
     destination.name = 'Frühjahr';
-    destination.startDate = '2027-01-15';
+    destination.startDate = source.endDate;
     destination.endDate = '2027-03-16';
     destination.competitions[0].date = '2027-03-16';
     destination.competitions[0].name = 'Frühjahrswettkampf';
@@ -298,12 +382,13 @@ describe('Individualtraining UI', () => {
     await render();
     await planner.settled();
     await click('← Zurück');
+    expect(transferHint()).toBeNull();
     save.mockClear();
-    await click('Aufgaben übernehmen');
+    await click(transferLabel);
     expect(root.querySelector('dialog[open]')?.textContent).toContain('Frühjahr');
     await click('Abbrechen');
     expect(save).not.toHaveBeenCalled();
-    await click('Aufgaben übernehmen');
+    await click(transferLabel);
     await click('Okay');
     expect(save).toHaveBeenCalledOnce();
     expect(stored.workspace.cycles[0].individualPlans![0].tasks.map(({ id }) => id)).toEqual([

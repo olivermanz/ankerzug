@@ -54,6 +54,7 @@ import {
   generatePreview,
   individualTrainingTaskError,
   newContent,
+  newCycle,
   nextOffset,
   sequenceContents,
   sequenceWorkspace,
@@ -156,6 +157,14 @@ export class PlannerService {
   acknowledgeWarning(cycle: MacroCycle, context: string): void {
     if (!cycle.warningDecisions.includes(context)) cycle.warningDecisions.push(context);
     this.changed();
+  }
+  newCycleDraft(): MacroCycle {
+    const { cycles, planningTemplate } = this.workspace();
+    const latestEnd = cycles.reduce<string | undefined>(
+      (latest, cycle) => (latest === undefined || cycle.endDate > latest ? cycle.endDate : latest),
+      undefined,
+    );
+    return newCycle(planningTemplate, latestEnd);
   }
   createCycle(cycle: MacroCycle): void {
     const errors = validateCycle(cycle);

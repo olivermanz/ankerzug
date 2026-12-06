@@ -46,7 +46,6 @@ import {
   cycleWarnings,
   formatOffset,
   dayCount,
-  newCycle,
   detailedWarnings,
   ManualSessionDraft,
   manualSessionDraft,
@@ -446,7 +445,7 @@ export class AppComponent implements OnInit {
     this.timeline.set(null);
     this.timelinePhaseId = '';
     this.regeneration.set(null);
-    this.draft.set(newCycle(this.planner.workspace().planningTemplate));
+    this.draft.set(this.planner.newCycleDraft());
     this.selectedId.set(null);
     this.tab.set('overview');
     this.message.set('');

@@ -14,6 +14,7 @@ const task = (
   fields: Partial<IndividualTrainingTask> = {},
 ): IndividualTrainingTask => ({
   id,
+  title: id,
   startDate: null,
   endDate: null,
   arrowCount: null,
@@ -48,6 +49,10 @@ describe('Individualtraining domain', () => {
   });
 
   it('accepts zero and nullable values, rejects bad ranges and incomplete tasks', () => {
+    expect(individualTrainingTaskError(task('valid', { title: '🏹'.repeat(120) }))).toBeNull();
+    expect(individualTrainingTaskError(task('invalid', { title: '🏹'.repeat(121) }))).toContain(
+      '120',
+    );
     expect(individualTrainingTaskError(task('valid', { arrowCount: 0 }))).toBeNull();
     expect(
       individualTrainingTaskError(task('valid', { endDate: '2028-02-29', arrowCount: 5000 })),
@@ -62,9 +67,7 @@ describe('Individualtraining domain', () => {
         task('invalid', { startDate: '2026-10-10', endDate: '2026-10-09' }),
       ),
     ).toContain('nicht vor');
-    expect(individualTrainingTaskError(task('invalid', { description: '  ' }))).toContain(
-      'beschreiben',
-    );
+    expect(individualTrainingTaskError(task('valid', { description: '' }))).toBeNull();
     expect(individualTrainingTaskError({ ...task('invalid'), sessionType: '' })).toContain(
       'Einheitentyp',
     );
@@ -93,9 +96,9 @@ describe('Individualtraining domain', () => {
     expect(reorderIndividualTrainingTasks(tasks, 'undated', 2)).toBeNull();
   });
 
-  it('moves pending tasks once to the next nonoverlapping cycle and preserves profiles and IDs', () => {
+  it('moves pending tasks to the earliest cycle starting on or after the source end date', () => {
     const source = {
-      ...newCycle(),
+      ...newCycle(undefined, '2026-03-16'),
       endDate: '2026-09-10',
       individualPlans: [
         plan('source-archer', ' Käthe ', [
@@ -112,13 +115,14 @@ describe('Individualtraining domain', () => {
     };
     const next = {
       ...newCycle(),
-      startDate: '2026-09-17',
+      startDate: source.endDate,
       individualPlans: [matchingDestination],
     };
-    const overlapping = { ...newCycle(), startDate: source.endDate };
+    const overlapping = { ...newCycle(), startDate: '2026-09-09' };
     const later = { ...newCycle(), startDate: '2026-10-01' };
     expect(nextIndividualTrainingCycle(source, [later, source, overlapping, next])).toBe(next);
     expect(nextIndividualTrainingCycle(source, [source, overlapping])).toBeUndefined();
+    expect(nextIndividualTrainingCycle(source, [source, later])).toBe(later);
     const { sourcePlans, destinationPlans, moved } = projectIndividualTrainingTransfer(
       source,
       next,

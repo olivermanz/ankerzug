@@ -160,8 +160,10 @@ export const INDIVIDUAL_TRAINING_STATUS_LABELS = {
 } as const;
 export type IndividualTrainingAgeClass = keyof typeof INDIVIDUAL_TRAINING_AGE_CLASS_LABELS;
 export type IndividualTrainingStatus = keyof typeof INDIVIDUAL_TRAINING_STATUS_LABELS;
+export const DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE = 'Aufgabe';
 export interface IndividualTrainingTask {
   id: string;
+  title: string;
   startDate: string | null;
   endDate: string | null;
   arrowCount: number | null;

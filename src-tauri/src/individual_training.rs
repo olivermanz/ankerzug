@@ -1,6 +1,9 @@
-use crate::models::{IndividualTrainingPlan, IndividualTrainingTask, Workspace};
+use crate::models::{
+    DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE, IndividualTrainingPlan, IndividualTrainingTask,
+    Workspace,
+};
 use crate::storage::{Result, invalid, stored};
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::HashMap;
 
@@ -54,6 +57,19 @@ fn row_error(error: rusqlite::Error) -> crate::storage::AppError {
 }
 
 pub(crate) fn load(connection: &Connection) -> Result<PlansByCycle> {
+    let titles_json: Option<String> = connection
+        .query_row(
+            "SELECT payload -> '$.individualTrainingTaskTitles' FROM documents WHERE id=1",
+            [],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    let mut titles: HashMap<String, String> = match titles_json {
+        Some(json) => serde_json::from_str(&json)
+            .map_err(|error| stored(&format!("Ungültige gespeicherte Aufgabentitel: {error}")))?,
+        None => HashMap::new(),
+    };
     let mut tasks_by_plan: HashMap<String, Vec<IndividualTrainingTask>> = HashMap::new();
     let mut query = connection.prepare(
         "SELECT plan_id, ordinal, id, start_date, end_date, arrow_count, description,
@@ -71,8 +87,13 @@ pub(crate) fn load(connection: &Connection) -> Result<PlansByCycle> {
                 "Ungültige Aufgabenreihenfolge im Individualtraining.",
             ));
         }
+        let id: String = row.get(2).map_err(row_error)?;
+        let title = titles
+            .remove(&id)
+            .unwrap_or_else(|| DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE.into());
         tasks.push(IndividualTrainingTask {
-            id: row.get(2).map_err(row_error)?,
+            id,
+            title,
             start_date: row.get(3).map_err(row_error)?,
             end_date: row.get(4).map_err(row_error)?,
             arrow_count: row.get(5).map_err(row_error)?,
@@ -80,6 +101,9 @@ pub(crate) fn load(connection: &Connection) -> Result<PlansByCycle> {
             session_type: from_code(row.get(7).map_err(row_error)?)?,
             status: from_code(row.get(8).map_err(row_error)?)?,
         });
+    }
+    if !titles.is_empty() {
+        return Err(stored("Gespeicherter Titel ohne zugehörige Aufgabe."));
     }
 
     let mut plans_by_cycle: PlansByCycle = HashMap::new();
@@ -198,6 +222,7 @@ pub(crate) fn fixture_plans() -> Vec<IndividualTrainingPlan> {
         "tasks": [
             {
                 "id": "individual-task-a",
+                "title": "Haltung und Anker",
                 "startDate": "2026-07-14",
                 "endDate": null,
                 "arrowCount": 0,

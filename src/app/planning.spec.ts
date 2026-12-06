@@ -27,6 +27,8 @@ import {
 function cycle(): MacroCycle {
   const c = newCycle();
   c.name = 'Hallensaison 2026';
+  c.endDate = '2026-12-06';
+  c.competitions[0].date = c.endDate;
   c.competitions[0].name = 'Landesmeisterschaft Halle';
   return c;
 }

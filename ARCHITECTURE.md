@@ -288,17 +288,28 @@ Each macrocycle may contain an ordered `individualPlans` collection. An archer
 plan has a string ID, a name unique within its macrocycle after trimming, a
 bow class of up to 120 Unicode characters, and one of the eight supported age
 classes. Names are matched case-sensitively. Tasks have their own IDs, use the
-existing session types, and carry a required description, optional start and
-end dates, and an optional integer planned arrow count from 0 to 5000. The
+existing session types, and carry a required title of up to 120 Unicode
+characters, an optional description, optional start and end dates, and an
+optional integer planned arrow count from 0 to 5000. The description uses the
+existing text field, with an empty string for omitted descriptions. The
 task status is `open`, `started`, or `completed`, with new tasks defaulting
 to `open`. Task order follows the array, independently of dates. The overview
 derives date spans, active task counts, and warnings for dates outside the
 macrocycle. A task may have either date independently. If both are supplied,
 the start must be on or before the end.
+In the add-task view, the one-, two-, and four-week presets fill both dates.
+The start is the end date of the last task with an end date in the archer's
+list order, or the macrocycle start if no task has an end date. The end is
+7, 14, or 28 calendar days after that start.
+New tasks stay in the form until the trainer selects **Speichern**. Cancelling
+discards the draft. Existing tasks continue to save valid changes as they are made.
+The task list and individual training PDF use the task title. New tasks and
+tasks loaded from older data without a title default to **Aufgabe**.
 
 SQLite schema v8 adds private archer-plan and task tables. Rust hydrates the
 workspace from a consistent read, maps array order to stored ordinals, and uses
-the existing revision-checked transaction for writes. Backup and recovery
+the existing revision-checked transaction for writes. The live document holds
+non-default titles by task ID, leaving the v8 table layout unchanged. Backup and recovery
 serialize the complete business workspace, including the task order. Older
 workspaces and backups with an absent collection load as empty. Macrocycle
 packages containing archer plans use format 3, with versions 1 and 2 still
@@ -306,14 +317,16 @@ supported for their original content. Imports assign fresh archer-plan and
 task IDs alongside the other imported IDs. The ZIP container and business
 data versions stay at 3 and 2 respectively.
 
-Angular selects the next cycle by the earliest start strictly after the
-source cycle ends. On confirmation, it moves open and started tasks as a
+Angular selects the next cycle by the earliest start on or after the
+source cycle's end date. On confirmation, it moves open and started tasks as a
 single workspace write. Tasks retain their IDs, dates, and relative order.
 The destination profile wins a same-name match, and its existing tasks come
 before the moved tasks. The source retains its profiles and completed tasks.
 
-The dedicated A4 portrait PDF includes the archer's profile and ordered task
-details, with four writing lines per task. The date bounds default to the
+The dedicated A4 portrait PDF includes the archer's name and ordered tasks.
+Below each task title, the session type is left-aligned and the dates and arrow
+count are right-aligned on the same row. The description is followed by four
+unlabelled writing lines. The date bounds default to the
 earliest known start and latest known end among open or started tasks. Filtering
 uses inclusive overlap. A task with one date uses that date for both endpoints.
 Tasks with neither date follow the undated checkbox. The default status selection
@@ -426,6 +439,11 @@ opens the existing PDF viewer. Group-readable exports use the shared plan.
   table showing targets, block counts and duration changes; replacements require confirmation.
 
 ## Date-field presentation
+
+New macrocycle drafts start on the latest end date in the workspace when a
+macrocycle already exists. The draft's planning end and main competition date
+both default to six calendar months after the start, using the last day of the
+target month when needed. The draft dates remain editable.
 
 All nine planning date fields use the shared standalone `DateFieldComponent`,
 implemented with Angular, HTML and CSS. Its ControlValueAccessor displays German
