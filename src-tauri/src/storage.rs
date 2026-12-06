@@ -2,7 +2,7 @@ use crate::{individual_training, models::*};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
 };
 
@@ -64,8 +64,13 @@ fn from_document(
     if document.schema_version != 2 {
         return Err(stored("Nicht unterstützte Datenbankversion."));
     }
-    let payload = normalize_payload(&document.payload)?;
-    let mut workspace: Workspace = serde_json::from_str(&payload)
+    let mut payload = normalized_payload_value(&document.payload)?;
+    if plans.is_some()
+        && let Some(object) = payload.as_object_mut()
+    {
+        object.remove("individualTrainingTaskTitles");
+    }
+    let mut workspace: Workspace = serde_json::from_value(payload)
         .map_err(|e| stored(&format!("Ungültige gespeicherte Daten: {e}")))?;
     if let Some(plans) = plans {
         individual_training::attach(&mut workspace, plans)?;
@@ -82,10 +87,14 @@ fn from_document(
 }
 /// Upgrades the former fixed VP1/VP2/WP/UWV/UEP records before strict serde validation.
 fn normalize_payload(payload: &str) -> Result<String> {
+    serde_json::to_string(&normalized_payload_value(payload)?).map_err(|e| stored(&e.to_string()))
+}
+
+fn normalized_payload_value(payload: &str) -> Result<serde_json::Value> {
     let mut value: serde_json::Value = serde_json::from_str(payload)
         .map_err(|e| stored(&format!("Ungültige gespeicherte Daten: {e}")))?;
     normalize_workspace_value(&mut value);
-    serde_json::to_string(&value).map_err(|e| stored(&e.to_string()))
+    Ok(value)
 }
 pub(crate) fn normalize_workspace_value(value: &mut serde_json::Value) {
     // Retire the exclusive game kind: existing games support both forms.
@@ -365,15 +374,33 @@ fn to_live_payload(workspace: &mut Workspace) -> Result<String> {
     {
         return Ok(payload);
     }
-    // Apply the workspace size limit to the complete document, then store plans
-    // separately so their only live copy is in the training tables.
+    // Apply the workspace size limit to the complete document. Keep task titles
+    // alongside the workspace payload so existing v8 tables need no migration.
     drop(payload);
     let plans: Vec<_> = workspace
         .cycles
         .iter_mut()
         .map(|cycle| std::mem::take(&mut cycle.individual_plans))
         .collect();
-    let payload = serde_json::to_string(workspace).map_err(|error| invalid(&error.to_string()));
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct LivePayload<'a> {
+        #[serde(flatten)]
+        workspace: &'a Workspace,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        individual_training_task_titles: BTreeMap<&'a str, &'a str>,
+    }
+    let payload = serde_json::to_string(&LivePayload {
+        workspace,
+        individual_training_task_titles: plans
+            .iter()
+            .flatten()
+            .flat_map(|plan| &plan.tasks)
+            .filter(|task| task.title != DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE)
+            .map(|task| (task.id.as_str(), task.title.as_str()))
+            .collect(),
+    })
+    .map_err(|error| invalid(&error.to_string()));
     for (cycle, plans) in workspace.cycles.iter_mut().zip(plans) {
         cycle.individual_plans = plans;
     }
@@ -541,8 +568,12 @@ fn validate_individual_training<'a>(
         for task in &plan.tasks {
             identifier(&task.id, ids)?;
             require(
-                !trim_individual_training_text(&task.description).is_empty()
-                    && task.arrow_count.is_none_or(|count| count <= 5000)
+                !trim_individual_training_text(&task.title).is_empty()
+                    && task.title.chars().count() <= 120,
+                "Der Aufgabentitel muss zwischen 1 und 120 Zeichen enthalten.",
+            )?;
+            require(
+                task.arrow_count.is_none_or(|count| count <= 5000)
                     && task.start_date.as_deref().is_none_or(valid_date)
                     && task.end_date.as_deref().is_none_or(valid_date)
                     && task
@@ -1920,6 +1951,51 @@ mod tests {
     }
 
     #[test]
+    fn existing_v8_tasks_get_default_titles_and_can_be_renamed_without_schema_changes() {
+        let mut store = store();
+        let mut data = workspace();
+        let mut plans = individual_training::fixture_plans();
+        plans[0].tasks[0].title = DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE.into();
+        data.cycles[0].individual_plans = plans.clone();
+        save(&mut store, data, 0).unwrap();
+        let schema = |store: &Store| -> (u32, String) {
+            let version = store
+                .connection
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            let sql = store
+                .connection
+                .query_row(
+                    "SELECT sql FROM sqlite_schema WHERE name='individual_training_tasks'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            (version, sql)
+        };
+        let before = schema(&store);
+        assert_eq!(before.0, 8);
+        assert!(
+            !document(&store.connection)
+                .unwrap()
+                .unwrap()
+                .payload
+                .contains("individualTrainingTaskTitles")
+        );
+        let mut loaded = store.load().unwrap().workspace;
+        assert_eq!(loaded.cycles[0].individual_plans, plans);
+        let renamed = &mut loaded.cycles[0].individual_plans[0].tasks[0];
+        renamed.title = "🏹".repeat(120);
+        renamed.description.clear();
+        save(&mut store, loaded.clone(), 1).unwrap();
+        assert_eq!(schema(&store), before);
+        assert_eq!(
+            store.load().unwrap().workspace.cycles[0].individual_plans,
+            loaded.cycles[0].individual_plans
+        );
+    }
+
+    #[test]
     fn invalid_individual_training_input_and_rows_are_rejected() {
         let mut store = store();
         let mut data = workspace();
@@ -1936,9 +2012,10 @@ mod tests {
                 "/cycles/0/individualPlans/0/tasks/0/arrowCount",
                 5001.into(),
             ),
+            ("/cycles/0/individualPlans/0/tasks/0/title", " ".into()),
             (
-                "/cycles/0/individualPlans/0/tasks/0/description",
-                "\u{FEFF} ".into(),
+                "/cycles/0/individualPlans/0/tasks/0/title",
+                "🏹".repeat(121).into(),
             ),
             (
                 "/cycles/0/individualPlans/0/tasks/0/startDate",

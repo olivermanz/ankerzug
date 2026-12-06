@@ -251,12 +251,21 @@ pub struct IndividualTrainingPlan {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IndividualTrainingTask {
     pub id: String,
+    #[serde(default = "default_individual_training_task_title")]
+    pub title: String,
     pub start_date: Option<String>,
     pub end_date: Option<String>,
     pub arrow_count: Option<u32>,
+    #[serde(default)]
     pub description: String,
     pub session_type: SessionType,
     pub status: IndividualTrainingStatus,
+}
+
+pub(crate) const DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE: &str = "Aufgabe";
+
+fn default_individual_training_task_title() -> String {
+    DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE.into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

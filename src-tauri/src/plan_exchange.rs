@@ -494,6 +494,27 @@ mod tests {
             result["cycle"]["individualPlans"],
             value["cycle"]["individualPlans"]
         );
+        let mut legacy = value.clone();
+        legacy["cycle"]["individualPlans"][0]["tasks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("title");
+        let legacy = parse_package(&legacy.to_string()).unwrap();
+        assert_eq!(
+            legacy.cycle.individual_plans[0].tasks[0].title,
+            crate::models::DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE
+        );
+        let mut no_description = value.clone();
+        no_description["cycle"]["individualPlans"][0]["tasks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("description");
+        let no_description = parse_package(&no_description.to_string()).unwrap();
+        assert!(
+            no_description.cycle.individual_plans[0].tasks[0]
+                .description
+                .is_empty()
+        );
 
         for (path, invalid) in [
             ("/cycle/individualPlans/0/ageClass", "invalid".into()),

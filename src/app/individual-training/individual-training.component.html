@@ -14,6 +14,7 @@
       </div>
     </header>
     <section class="panel" aria-label="Schützen und Individualpläne">
+      @let destination = nextCycle();
       <div class="actions">
         <button #addPlan type="button" class="primary" (click)="openProfile(addPlan)">
           Schützen hinzufügen
@@ -21,11 +22,17 @@
         <button
           type="button"
           (click)="confirmTransfer()"
-          [disabled]="!nextCycle() || transferring()"
+          [disabled]="!destination || transferring()"
+          [attr.aria-describedby]="destination ? null : 'individual-transfer-requirement'"
         >
-          Aufgaben übernehmen
+          Aufgaben in den nächsten Makrozyklus übernehmen
         </button>
       </div>
+      @if (!destination) {
+        <p id="individual-transfer-requirement" class="muted transfer-hint">
+          Es gibt keinen Makrozyklus, der am Enddatum dieses Zyklus oder später beginnt.
+        </p>
+      }
       <div class="individual-list">
         @for (plan of plans(); track plan.id) {
           @let dates = summary(plan);
@@ -171,13 +178,15 @@
                       (click)="openTask(openItem, item)"
                     >
                       <span class="task-header">
-                        <strong>Aufgabe {{ index + 1 }}</strong>
+                        <strong>{{ item.title }}</strong>
                         <span>Beginn {{ date(item.startDate) }}</span>
                         <span>Ende {{ date(item.endDate) }}</span>
                         <span>Pfeilzahl {{ item.arrowCount ?? '—' }}</span>
                         <span class="task-type">{{ sessionTypeLabels[item.sessionType] }}</span>
                       </span>
-                      <span class="task-description">{{ item.description }}</span>
+                      @if (item.description.trim()) {
+                        <span class="task-description">{{ item.description }}</span>
+                      }
                       <span class="task-status">{{ statusLabels[item.status] }}</span>
                     </button>
                     <div
@@ -229,15 +238,33 @@
         </div>
 
         @if (task(); as task) {
+          @let editing = taskPersisted();
           <section class="panel" aria-label="Aufgabendetails" animate.leave="library-editor-leave">
             <div class="section-heading">
               <h1 tabindex="-1" data-library-editor-title>
-                {{ taskPersisted() ? 'Aufgabe bearbeiten' : 'Aufgabe hinzufügen' }}
+                {{ editing ? 'Aufgabe bearbeiten' : 'Aufgabe hinzufügen' }}
               </h1>
-              <button type="button" (click)="closeTask()">
-                {{ taskError() && taskPersisted() ? 'Ungültige Eingaben verwerfen' : '← Zurück' }}
-              </button>
+              @if (editing) {
+                <button type="button" (click)="closeTask()">
+                  {{ taskError() ? 'Ungültige Eingaben verwerfen' : '← Zurück' }}
+                </button>
+              }
             </div>
+            <label class="task-title-field">
+              Titel
+              <input
+                required
+                [ngModel]="task.title"
+                (ngModelChange)="editTask({ title: $event })"
+              />
+            </label>
+            @if (!editing) {
+              <div class="actions task-date-presets" role="group" aria-label="Aufgabendauer">
+                @for (weeks of taskDurationWeeks; track weeks) {
+                  <button type="button" (click)="applyTaskDatePreset(weeks)">+{{ weeks }}W</button>
+                }
+              </div>
+            }
             <div class="form-grid">
               <app-date-field
                 label="Beginn"
@@ -274,10 +301,9 @@
                 </select>
               </label>
               <label class="wide">
-                Aufgabe
+                Beschreibung (optional)
                 <textarea
                   rows="5"
-                  required
                   [ngModel]="task.description"
                   (ngModelChange)="editTask({ description: $event })"
                 ></textarea>
@@ -293,6 +319,12 @@
             </div>
             @if (taskError()) {
               <p class="error" role="alert">{{ taskError() }}</p>
+            }
+            @if (!editing) {
+              <div class="actions task-form-actions">
+                <button type="button" (click)="closeTask()">Abbrechen</button>
+                <button type="button" class="primary" (click)="saveNewTask()">Speichern</button>
+              </div>
             }
           </section>
         }

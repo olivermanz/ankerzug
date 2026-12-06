@@ -93,6 +93,44 @@ describe('MVP UI acceptance', () => {
     vi.restoreAllMocks();
     TestBed.resetTestingModule();
   });
+  it('prefills a new cycle from the latest end date, regardless of workspace order', async () => {
+    const planner = TestBed.inject(PlannerService);
+    const root = fixture.nativeElement as HTMLElement;
+    const dateField = (label: string) =>
+      root.querySelector<HTMLInputElement>(`app-date-field[label="${label}"] input`)!.value;
+    await click('Ersten Makrozyklus erstellen →');
+    expect(dateField('Trainingsstart *')).toBe('28.09.2026');
+    expect(dateField('Planungsende *')).toBe('28.03.2027');
+
+    const latest = newCycle(undefined, '2026-02-28');
+    latest.name = 'Letzte Saison';
+    latest.endDate = '2026-08-31';
+    latest.competitions[0].name = 'Sommerfinale';
+    const earlier = newCycle(undefined, '2025-09-01');
+    earlier.name = 'Frühere Saison';
+    earlier.competitions[0].name = 'Winterfinale';
+    stored.workspace.cycles = [latest, earlier];
+    await planner.load();
+    await render();
+    root.querySelectorAll<HTMLButtonElement>('.cycle-link')[1].click();
+    await click('＋ Makrozyklus erstellen');
+
+    expect(dateField('Trainingsstart *')).toBe('31.08.2026');
+    expect(dateField('Planungsende *')).toBe('28.02.2027');
+    expect(dateField('Wettkampftag *')).toBe('28.02.2027');
+
+    await fill('Name des Makrozyklus *', 'Neue Saison');
+    await fill('Name des Wettkampfs *', 'Nächstes Finale');
+    await fill('Planungsende *', '2027-03-01');
+    await click('Makrozyklus anlegen →');
+    await planner.settled();
+    await planner.load();
+    expect(planner.workspace().cycles.find((cycle) => cycle.name === 'Neue Saison')).toMatchObject({
+      startDate: '2026-08-31',
+      endDate: '2027-03-01',
+      competitions: [{ date: '2027-02-28' }],
+    });
+  });
   it('hides legacy training areas and preserves them on unrelated edits', async () => {
     const app = fixture.componentInstance;
     const workspace = structuredClone(compatibilityBackup.workspace) as Snapshot['workspace'];
@@ -233,6 +271,8 @@ describe('MVP UI acceptance', () => {
     const planner = fixture.componentInstance.planner;
     const cycle = newCycle();
     cycle.name = 'Saison';
+    cycle.endDate = '2026-12-06';
+    cycle.competitions[0].date = cycle.endDate;
     cycle.competitions[0].name = 'Wettkampf';
     planner.workspace().cycles.push(cycle);
     fixture.componentInstance.open(cycle);
@@ -1142,6 +1182,7 @@ describe('MVP UI acceptance', () => {
     expect(fixture.nativeElement.querySelector('textarea')).toBeNull();
     await fill('Name des Makrozyklus *', 'Hallensaison 2026');
     await fill('Name des Wettkampfs *', 'Landesmeisterschaft Halle');
+    await fill('Wettkampftag *', '2026-12-06');
     await click('Makrozyklus anlegen →');
     await click('Ferien & Sonderzeiträume');
     await click('＋ Zeitraum');
@@ -1330,6 +1371,7 @@ describe('MVP UI acceptance', () => {
     await click('Ersten Makrozyklus erstellen →');
     await fill('Name des Makrozyklus *', 'Zwei Höhepunkte');
     await fill('Name des Wettkampfs *', 'Erstes Ziel');
+    await fill('Wettkampftag *', '2026-12-06');
     await fill('Planungsende *', '2026-12-27');
     await click('Makrozyklus anlegen →');
     await click('Wettkämpfe');

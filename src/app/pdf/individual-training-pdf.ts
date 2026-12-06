@@ -1,10 +1,5 @@
 import { jsPDF } from 'jspdf';
-import {
-  INDIVIDUAL_TRAINING_AGE_CLASS_LABELS,
-  INDIVIDUAL_TRAINING_STATUS_LABELS,
-  SESSION_TYPE_LABELS,
-  IndividualTrainingPlan,
-} from '../models';
+import { SESSION_TYPE_LABELS, IndividualTrainingPlan } from '../models';
 import {
   filterIndividualTrainingTasks,
   IndividualTrainingPdfOptions,
@@ -18,7 +13,7 @@ const BOTTOM = 276;
 const LINE_HEIGHT = 5;
 const NOTE_LINES = 4;
 const NOTE_SPACING = 6;
-const NOTE_HEIGHT = 5 + NOTE_LINES * NOTE_SPACING;
+const NOTE_HEIGHT = LINE_HEIGHT + NOTE_LINES * NOTE_SPACING;
 const GREEN = [38, 76, 61] as const;
 const INK = [42, 49, 46] as const;
 
@@ -54,10 +49,9 @@ export function renderIndividualTrainingPdf(
   options: IndividualTrainingPdfOptions,
 ): void {
   const tasks = filterIndividualTrainingTasks(plan, options);
-  const taskNumbers = new Map(plan.tasks.map((task, index) => [task.id, index + 1]));
   const font = doc.getFont().metadata;
   const glyph = font.characterToGlyph as (code: number) => number;
-  for (const value of [plan.name, plan.bowClass, ...tasks.map((task) => task.description)]) {
+  for (const value of [plan.name, ...tasks.flatMap((task) => [task.title, task.description])]) {
     for (const character of value) {
       if (!/\s/.test(character) && !glyph.call(font, character.codePointAt(0)!)) {
         throw new Error(
@@ -93,23 +87,19 @@ export function renderIndividualTrainingPdf(
     doc.text(value, MARGIN, y);
     y += step;
   };
-  const heading = (value: string) => {
+  const heading = (rows: string[]) => {
     doc.setFontSize(13);
     doc.setTextColor(...GREEN);
-    doc.text(value, MARGIN, y);
-    y += 7;
+    for (const row of rows) {
+      doc.text(row, MARGIN, y);
+      y += 7;
+    }
   };
 
   header();
-  for (const [value, size, step] of [
-    [`Name: ${plan.name}`, 16, 8],
-    [`Bogenklasse: ${plan.bowClass || '–'}`, 10, LINE_HEIGHT],
-    [`Altersklasse: ${INDIVIDUAL_TRAINING_AGE_CLASS_LABELS[plan.ageClass]}`, 10, LINE_HEIGHT],
-  ] as const) {
-    for (const row of wrap(value, size)) {
-      if (y + step > BOTTOM) nextPage();
-      line(row, size, step);
-    }
+  for (const row of wrap(`Name: ${plan.name}`, 16)) {
+    if (y + 8 > BOTTOM) nextPage();
+    line(row, 16, 8);
   }
   y += 7;
 
@@ -118,29 +108,31 @@ export function renderIndividualTrainingPdf(
     line('Keine Aufgaben für die gewählten Filter.');
   }
   for (const task of tasks) {
-    const title = `Aufgabe ${taskNumbers.get(task.id)}`;
-    const details = [
-      `Beginn: ${displayDate(task.startDate)}    Ende: ${displayDate(task.endDate)}    Pfeilzahl: ${task.arrowCount ?? '–'}`,
-      `Typ: ${SESSION_TYPE_LABELS[task.sessionType]}    Status: ${INDIVIDUAL_TRAINING_STATUS_LABELS[task.status]}`,
-    ].flatMap((value) => wrap(value, 9));
-    const description = wrap(task.description, 10);
-    const headingHeight = 7 + details.length * LINE_HEIGHT;
+    const title = task.title.replace(/\s+/g, ' ').trim();
+    const headingRows = wrap(title, 13);
+    const datesAndArrowCount = `Beginn: ${displayDate(task.startDate)}   Ende: ${displayDate(task.endDate)}   Pfeilzahl: ${task.arrowCount ?? '–'}`;
+    const description = task.description.trim() ? wrap(task.description, 10) : [];
+    const headingHeight = headingRows.length * 7 + LINE_HEIGHT;
     const completeHeight = headingHeight + description.length * LINE_HEIGHT + NOTE_HEIGHT;
     const requiredHeight =
       completeHeight <= BOTTOM - TOP ? completeHeight : headingHeight + LINE_HEIGHT;
     if (y + requiredHeight > BOTTOM) nextPage();
 
-    heading(title);
-    for (const row of details) line(row, 9);
+    heading(headingRows);
+    doc.setFontSize(9);
+    doc.setTextColor(...INK);
+    doc.text(SESSION_TYPE_LABELS[task.sessionType], MARGIN, y);
+    doc.text(datesAndArrowCount, RIGHT, y, { align: 'right' });
+    y += LINE_HEIGHT;
     for (const [index, row] of description.entries()) {
       const height = index === description.length - 1 ? LINE_HEIGHT + NOTE_HEIGHT : LINE_HEIGHT;
       if (y + height > BOTTOM) {
         nextPage();
-        heading(`${title} (Fortsetzung)`);
+        heading(wrap(`${title} (Fortsetzung)`, 13));
       }
       line(row);
     }
-    line('Notizen', 9);
+    y += LINE_HEIGHT;
     doc.setDrawColor(160);
     for (let index = 0; index < NOTE_LINES; index++) {
       doc.line(MARGIN, y, RIGHT, y);

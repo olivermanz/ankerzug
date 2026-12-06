@@ -40,6 +40,7 @@ describe('macrocycle exchange', () => {
         tasks: [
           {
             id: 'later-task',
+            title: 'Anker überprüfen',
             startDate: '2026-10-25',
             endDate: null,
             arrowCount: 0,
@@ -49,6 +50,7 @@ describe('macrocycle exchange', () => {
           },
           {
             id: 'earlier-task',
+            title: 'Stand',
             startDate: null,
             endDate: '2026-10-12',
             arrowCount: null,

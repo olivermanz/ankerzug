@@ -15,6 +15,7 @@ const task = (
   overrides: Partial<IndividualTrainingTask> = {},
 ): IndividualTrainingTask => ({
   id,
+  title: id,
   startDate: null,
   endDate: null,
   arrowCount: null,
@@ -92,7 +93,7 @@ describe('Individualtraining PDF filters', () => {
 
 describe('Individualtraining PDF presentation', () => {
   it('embeds a Unicode font in portrait A4 and leaves the plan intact', () => {
-    const training = plan(task('one'));
+    const training = { ...plan(task('one')), bowClass: 'Recurve 🎯' };
     const original = structuredClone(training);
     const doc = createIndividualTrainingPdf(
       training,
@@ -109,16 +110,22 @@ describe('Individualtraining PDF presentation', () => {
     );
   });
 
-  it('retains task numbers, complete metadata and four note lines per task across pages', () => {
+  it('aligns the task details on one row and preserves four unlabelled writing lines across pages', () => {
     const training = plan(
       task('first', {
+        title: 'Nachhalten üben',
         startDate: '2026-04-02',
         endDate: '2026-04-17',
         arrowCount: 0,
+        sessionType: 'BAT-WE',
         description: 'Lange Übungsanweisung mit Nachhalten.\n'.repeat(90) + 'Letzte Anweisung',
       }),
-      task('hidden', { status: 'completed', description: 'Nicht gewählter Text' }),
-      task('third', { status: 'started' }),
+      task('hidden', {
+        title: 'Ausgeblendete Aufgabe',
+        status: 'completed',
+        description: 'Nicht gewählter Text',
+      }),
+      task('third', { title: 'Schussablauf', status: 'started', description: '' }),
     );
     const options = defaultIndividualTrainingPdfOptions(training);
     const doc = createIndividualTrainingPdf(plan(), options);
@@ -130,28 +137,37 @@ describe('Individualtraining PDF presentation', () => {
     expect(values).toEqual(
       expect.arrayContaining([
         'Name: Jörg Müller',
-        'Bogenklasse: Recurve',
-        'Altersklasse: Schütze',
-        'Aufgabe 1',
-        'Aufgabe 1 (Fortsetzung)',
+        'Nachhalten üben',
+        'Nachhalten üben (Fortsetzung)',
         'Letzte Anweisung',
-        'Aufgabe 3',
+        'Schussablauf',
       ]),
     );
-    expect(values).not.toContain('Aufgabe 2');
+    expect(values).not.toContain('Ausgeblendete Aufgabe');
     expect(values.join('\n')).not.toContain('Nicht gewählter Text');
-    for (const field of [
-      '02.04.2026',
-      '17.04.2026',
-      'Pfeilzahl: 0',
-      'BAT · Bewegungsablauftraining',
-      'Offen',
-      'Begonnen',
-    ]) {
-      expect(values.join('\n')).toContain(field);
-    }
-    expect(values.filter((value) => value === 'Notizen')).toHaveLength(2);
-    expect(rule.mock.calls.filter(([, y]) => y !== 23)).toHaveLength(8);
+    const typeLabel = 'BAT-WE · Bewegungsablauftraining Wettkampfentfernung';
+    const datesAndArrows = 'Beginn: 02.04.2026   Ende: 17.04.2026   Pfeilzahl: 0';
+    const headingRow = text.mock.calls.find(([value]) => value === 'Nachhalten üben')!;
+    const row = headingRow[2] + 7;
+    expect(text).toHaveBeenCalledWith(typeLabel, 16, row);
+    expect(text).toHaveBeenCalledWith(
+      datesAndArrows,
+      194,
+      row,
+      expect.objectContaining({ align: 'right' }),
+    );
+    doc.setFontSize(9);
+    const largestArrowCount = datesAndArrows.replace('Pfeilzahl: 0', 'Pfeilzahl: 5000');
+    expect(doc.getTextWidth(typeLabel) + doc.getTextWidth(largestArrowCount)).toBeLessThan(174);
+    expect(values.join('\n')).not.toMatch(
+      /Bogenklasse:|Altersklasse:|Status:|Offen|Begonnen|Notizen/,
+    );
+    const writingLines = rule.mock.calls.filter(([, y]) => y !== 23);
+    expect(writingLines).toHaveLength(8);
+    const lastDetails = text.mock.calls.find(
+      ([value]) => value === 'BAT · Bewegungsablauftraining',
+    );
+    expect(writingLines[4][1]).toBe(lastDetails![2] + 10);
     for (const [, , baseline] of text.mock.calls) {
       expect(baseline).toBeGreaterThanOrEqual(18);
       expect(baseline).toBeLessThanOrEqual(287);

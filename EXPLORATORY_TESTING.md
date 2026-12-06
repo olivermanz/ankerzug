@@ -332,17 +332,25 @@ Exercise these planning and compatibility scenarios in addition to the baseline 
 ### Individualtraining
 
 Use the native exploration application and an isolated SQLite workspace. Create
-three macrocycles with a gap between the first and the next. In the first cycle
+three macrocycles. Start the second on the first cycle's end date and leave a
+gap before the third. In the first cycle
 add two archer profiles, then add open, started, and completed tasks. Use
 different session types, one undated task, one partial date, a zero arrow count,
 and dates outside the cycle. Check the archer list's dates and active count,
 the boundary warnings, the card field values, and the slide transitions and
 focus when entering a plan, opening a task, and returning.
 
-- Edit the task fields and verify persistence without a save button. Reorder
+- In **Aufgabe hinzufügen**, enter a valid task and select **Abbrechen**.
+  Verify it does not appear in the task list. Add it again and select
+  **Speichern**. Verify the form closes, the task appears once, and it survives
+  a restart. Verify a task can be created with an empty description and that
+  clearing an existing description persists without a save button. Reorder
   by drag and by keyboard, then restart and verify the saved order differs
   from date order. Verify that cancelling each delete preserves the item and
   that confirming removes it.
+- Verify new tasks default to **Aufgabe** and reject a blank title or a title
+  longer than 120 characters. Set a custom title and verify it appears on the
+  task card and in the PDF, including after a restart.
 - Check that each card's right edge contains the up, down, and delete buttons
   stacked across its full height, with only spacing between cards. Activate
   both reorder buttons and open and cancel the delete dialog. The task list
@@ -353,10 +361,11 @@ focus when entering a plan, opening a task, and returning.
   description to check wrapping and page breaks, with four writing lines per
   task. Cancel the options modal and verify no viewer opens.
 - Add a same-name archer to the next cycle with a different bow class and an
-  existing task. Cancel one transfer and confirm a second. Verify the next
-  cycle is selected despite the gap, the existing destination profile and task
-  stay in place, moved tasks follow in order with unchanged dates, and the
-  source retains completed tasks. Restart and check both cycles again.
+  existing task. Cancel one transfer and confirm a second. Verify the cycle
+  starting on the source end date is selected, the existing destination
+  profile and task stay in place, moved tasks follow in order with unchanged
+  dates, and the source retains completed tasks. From the second cycle, verify
+  the third is offered despite the gap. Restart and check both saved plans.
 - Export a macrocycle package and import into a separate isolated workspace.
   Compare the archer and task fields, choices, and order. Create a ZIP backup,
   change individual data, restore the backup, and verify it after restarting.
