@@ -343,6 +343,10 @@ focus when entering a plan, opening a task, and returning.
   by drag and by keyboard, then restart and verify the saved order differs
   from date order. Verify that cancelling each delete preserves the item and
   that confirming removes it.
+- Check that each card's right edge contains the up, down, and delete buttons
+  stacked across its full height, with only spacing between cards. Activate
+  both reorder buttons and open and cancel the delete dialog. The task list
+  stays open for all three actions. Activate the card content to open its details.
 - Open **PDF Export** and verify the default bounds and status selections.
   Toggle the undated and completed options, try inclusive boundary dates, and
   verify the filtered task order in the A4 portrait viewer. Include a long
