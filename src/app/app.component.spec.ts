@@ -30,7 +30,7 @@ describe('MVP UI acceptance', () => {
     await render();
     const button = [
       ...(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>),
-    ].find((b) => !b.closest('[inert]') && b.textContent?.trim() === text);
+    ].find((b) => !b.closest('[inert],dialog:not([open])') && b.textContent?.trim() === text);
     expect(button, `Button ${text}`).toBeDefined();
     button!.click();
     await render();
@@ -78,6 +78,15 @@ describe('MVP UI acceptance', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     fixture = TestBed.createComponent(AppComponent);
     await render();
+    const workspaceDialog = fixture.nativeElement.querySelector(
+      'dialog[aria-labelledby="workspace-confirmation-title"]',
+    ) as HTMLDialogElement;
+    workspaceDialog.showModal = () => (workspaceDialog.open = true);
+    workspaceDialog.close = (value = '') => {
+      workspaceDialog.returnValue = value;
+      workspaceDialog.open = false;
+      workspaceDialog.dispatchEvent(new Event('close'));
+    };
   });
   afterEach(() => {
     fixture.destroy();
@@ -1310,11 +1319,11 @@ describe('MVP UI acceptance', () => {
     await fill('Name des Makrozyklus *', 'Saison');
     await fill('Name des Wettkampfs *', 'Finale');
     await click('Makrozyklus anlegen →');
-    vi.mocked(window.confirm).mockReturnValue(false);
     await click('Makrozyklus löschen');
+    await click('Abbrechen');
     expect(fixture.componentInstance.planner.workspace().cycles).toHaveLength(1);
-    vi.mocked(window.confirm).mockReturnValue(true);
     await click('Makrozyklus löschen');
+    await click('Bestätigen');
     expect(fixture.componentInstance.planner.workspace().cycles).toHaveLength(0);
   });
   it('edits and reloads two A peaks and post-main compatibility observations without material navigation', async () => {
@@ -1381,6 +1390,8 @@ describe('MVP UI acceptance', () => {
       });
       access.selectBackup.mockResolvedValue({ kind: 'legacy', contents: text });
       await click('Backup wiederherstellen');
+      expect(restore).not.toHaveBeenCalled();
+      await click('Bestätigen');
       expect(restore).toHaveBeenCalledWith(text);
     },
   );
@@ -1394,13 +1405,13 @@ describe('MVP UI acceptance', () => {
       games: 3,
       pdfs: [{ id: 'attached', filename: 'Anlage.pdf', content: true }],
     });
-    vi.mocked(window.confirm).mockReturnValueOnce(false);
     await click('Backup wiederherstellen');
-    expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringContaining('1 Makrozyklen und 2 Vorlagen sowie 3 Spiele'),
+    expect(fixture.componentInstance.workspaceConfirmation()).toContain(
+      '1 Makrozyklen und 2 Vorlagen sowie 3 Spiele',
     );
     expect(access.readBackupPdf).not.toHaveBeenCalled();
     expect(access.applyZipBackup).not.toHaveBeenCalled();
+    await click('Abbrechen');
     expect(access.discardZipBackup).toHaveBeenCalledWith(42);
   });
 
@@ -1415,6 +1426,7 @@ describe('MVP UI acceptance', () => {
     });
     access.readBackupPdf.mockRejectedValue({ code: 'invalidInput', message: 'PDF beschädigt' });
     await click('Backup wiederherstellen');
+    await click('Bestätigen');
     expect(access.readBackupPdf).toHaveBeenCalledWith(42, 'attached');
     expect(access.discardZipBackup).toHaveBeenCalledWith(42);
     expect(access.applyZipBackup).not.toHaveBeenCalled();
@@ -1433,12 +1445,24 @@ describe('MVP UI acceptance', () => {
     });
     access.applyZipBackup.mockResolvedValue({ revision: 1, workspace });
     await click('Backup wiederherstellen');
+    await click('Bestätigen');
+    await vi.waitFor(() =>
+      expect(fixture.componentInstance.message()).toBe('Backup wiederhergestellt.'),
+    );
     expect(access.applyZipBackup).toHaveBeenCalledWith(42, 0);
     expect(fixture.componentInstance.planner.workspace().cycles[0].name).toBe(
       workspace.cycles[0].name,
     );
-    await vi.waitFor(() =>
-      expect(fixture.componentInstance.message()).toBe('Backup wiederhergestellt.'),
-    );
+  });
+
+  it('only recovers the previous workspace after explicit confirmation', async () => {
+    const recover = vi.spyOn(fixture.componentInstance.planner, 'recover').mockResolvedValue();
+    await click('Stand vor Wiederherstellung');
+    expect(recover).not.toHaveBeenCalled();
+    await click('Abbrechen');
+    expect(recover).not.toHaveBeenCalled();
+    await click('Stand vor Wiederherstellung');
+    await click('Bestätigen');
+    expect(recover).toHaveBeenCalledOnce();
   });
 });

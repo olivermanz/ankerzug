@@ -10,11 +10,13 @@ import { McpSettingsComponent } from './mcp/mcp-settings.component';
 import { McpService } from './mcp/mcp.service';
 import {
   Component,
+  ElementRef,
   HostListener,
   inject,
   OnInit,
   signal,
   ChangeDetectionStrategy,
+  viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DateFieldComponent } from './shared/date-field.component';
@@ -357,6 +359,9 @@ export class AppComponent implements OnInit {
   targetId = '';
   templateName = '';
   message = signal('');
+  readonly workspaceConfirmation = signal<string | null>(null);
+  private readonly workspaceDialog =
+    viewChild.required<ElementRef<HTMLDialogElement>>('workspaceDialog');
   readonly nav = [
     ['overview', 'Übersicht'],
     ['calendar', 'Kalender'],
@@ -458,13 +463,16 @@ export class AppComponent implements OnInit {
       this.message.set((e as Error).message);
     }
   }
-  deleteCycle(): void {
+  async deleteCycle(): Promise<void> {
     const c = this.cycle();
     if (!c) return;
     const records = c.individualPlans?.length
       ? 'Phasen, Slots, Einheiten und Individualplänen samt Aufgaben'
       : 'Phasen, Slots und Einheiten';
-    if (!confirm(`„${c.name}“ mit allen zugehörigen ${records} löschen?`)) return;
+    if (
+      !(await this.confirmWorkspaceChange(`„${c.name}“ mit allen zugehörigen ${records} löschen?`))
+    )
+      return;
     this.planner.deleteCycle(c);
     this.selectedId.set(null);
     this.planner.changed();
@@ -763,7 +771,7 @@ export class AppComponent implements OnInit {
     this.restoringBackup.set(true);
     try {
       const restored = await this.planner.restoreSelected(({ cycles, templates, games }) =>
-        confirm(
+        this.confirmWorkspaceChange(
           `Alle aktuellen Pläne, Vorlagen und Spiele durch ${cycles} Makrozyklen und ${templates} Vorlagen sowie ${games} Spiele aus dem Backup ersetzen? Der bisherige Stand wird als Wiederherstellungskopie gesichert.`,
         ),
       );
@@ -784,9 +792,9 @@ export class AppComponent implements OnInit {
   }
   async recover(): Promise<void> {
     if (
-      !confirm(
+      !(await this.confirmWorkspaceChange(
         'Den Stand vor der letzten Backup-Wiederherstellung wiederherstellen? Der aktuelle Stand wird als Wiederherstellungskopie gesichert.',
-      )
+      ))
     )
       return;
     try {
@@ -798,6 +806,22 @@ export class AppComponent implements OnInit {
       this.message.set('Vorheriger Stand wiederhergestellt.');
     } catch (e) {
       this.message.set((e as Error).message);
+    }
+  }
+  private async confirmWorkspaceChange(message: string): Promise<boolean> {
+    const dialog = this.workspaceDialog().nativeElement;
+    if (dialog.open) return false;
+    dialog.returnValue = '';
+    this.workspaceConfirmation.set(message);
+    try {
+      dialog.showModal();
+      return await new Promise<boolean>((resolve) => {
+        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), {
+          once: true,
+        });
+      });
+    } finally {
+      this.workspaceConfirmation.set(null);
     }
   }
   async reload(): Promise<void> {
