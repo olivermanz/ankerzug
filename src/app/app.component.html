@@ -253,7 +253,11 @@
     @if (tab() === 'templates') {
       <app-templates />
     }
-    @if (
+    @if (tab() === 'individual-training') {
+      @if (cycle(); as cycle) {
+        <app-individual-training [cycle]="cycle" />
+      }
+    } @else if (
       tab() !== 'templates' &&
         tab() !== 'games' &&
         tab() !== 'planning-template' &&

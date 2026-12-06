@@ -5,6 +5,7 @@ import { GamesComponent } from './games/games.component';
 import { TemplatesComponent } from './templates/templates.component';
 import { ExportsComponent } from './exports/exports.component';
 import { InfoComponent } from './info/info.component';
+import { IndividualTrainingComponent } from './individual-training/individual-training.component';
 import { McpSettingsComponent } from './mcp/mcp-settings.component';
 import { McpService } from './mcp/mcp.service';
 import {
@@ -82,6 +83,7 @@ import {
     PlanningViewsComponent,
     ExportsComponent,
     InfoComponent,
+    IndividualTrainingComponent,
     McpSettingsComponent,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -363,6 +365,7 @@ export class AppComponent implements OnInit {
     ['periods', 'Ferien & Sonderzeiträume'],
     ['slots', 'Trainingsslots'],
     ['sessions', 'Trainingseinheiten'],
+    ['individual-training', 'Individualtraining'],
   ];
   ngOnInit(): void {
     void this.planner.load();
@@ -457,8 +460,11 @@ export class AppComponent implements OnInit {
   }
   deleteCycle(): void {
     const c = this.cycle();
-    if (!c || !confirm(`„${c.name}“ mit allen zugehörigen Phasen, Slots und Einheiten löschen?`))
-      return;
+    if (!c) return;
+    const records = c.individualPlans?.length
+      ? 'Phasen, Slots, Einheiten und Individualplänen samt Aufgaben'
+      : 'Phasen, Slots und Einheiten';
+    if (!confirm(`„${c.name}“ mit allen zugehörigen ${records} löschen?`)) return;
     this.planner.deleteCycle(c);
     this.selectedId.set(null);
     this.planner.changed();

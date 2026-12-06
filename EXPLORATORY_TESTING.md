@@ -329,6 +329,39 @@ Exercise these planning and compatibility scenarios in addition to the baseline 
   destructive confirmations and closing with pending/failed writes. Related
   operations commit atomically and never present failed persistence as saved.
 
+### Individualtraining
+
+Use the native exploration application and an isolated SQLite workspace. Create
+three macrocycles with a gap between the first and the next. In the first cycle
+add two archer profiles, then add open, started, and completed tasks. Use
+different session types, one undated task, one partial date, a zero arrow count,
+and dates outside the cycle. Check the archer list's dates and active count,
+the boundary warnings, the card field values, and the slide transitions and
+focus when entering a plan, opening a task, and returning.
+
+- Edit the task fields and verify persistence without a save button. Reorder
+  by drag and by keyboard, then restart and verify the saved order differs
+  from date order. Verify that cancelling each delete preserves the item and
+  that confirming removes it.
+- Open **PDF Export** and verify the default bounds and status selections.
+  Toggle the undated and completed options, try inclusive boundary dates, and
+  verify the filtered task order in the A4 portrait viewer. Include a long
+  description to check wrapping and page breaks, with four writing lines per
+  task. Cancel the options modal and verify no viewer opens.
+- Add a same-name archer to the next cycle with a different bow class and an
+  existing task. Cancel one transfer and confirm a second. Verify the next
+  cycle is selected despite the gap, the existing destination profile and task
+  stay in place, moved tasks follow in order with unchanged dates, and the
+  source retains completed tasks. Restart and check both cycles again.
+- Export a macrocycle package and import into a separate isolated workspace.
+  Compare the archer and task fields, choices, and order. Create a ZIP backup,
+  change individual data, restore the backup, and verify it after restarting.
+  Recover the pre-restore state and verify the change. Repeat with an older
+  backup and macrocycle package that have no archer plans.
+
+Record the platform, commit, evidence paths, and any unverified native dialogs
+or print output. Renderer tests and transport mocks do not cover these steps.
+
 ### Training games and later releases
 
 Training-game acceptance covers library

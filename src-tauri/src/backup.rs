@@ -376,8 +376,11 @@ mod tests {
         let path = folder.path().join("training.ankerzug.zip");
         let database = folder.path().join("restored.sqlite3");
         let mut source = Store::open(Path::new(":memory:")).unwrap();
+        let mut data = fixture();
+        let plans = crate::individual_training::fixture_plans();
+        data.cycles[0].individual_plans = plans.clone();
         source
-            .restore_detached(fixture(), 0, |_| Ok(PDF.to_vec()))
+            .restore_detached(data, 0, |_| Ok(PDF.to_vec()))
             .unwrap();
         source.export_backup(&path).unwrap();
 
@@ -395,6 +398,9 @@ mod tests {
         let previous_pdf = b"%PDF-1.7\nprevious\n%%EOF";
         let mut previous = fixture();
         previous.cycles[0].name = "Before restore".into();
+        let mut other_plans = plans.clone();
+        other_plans[0].tasks.reverse();
+        previous.cycles[0].individual_plans = other_plans.clone();
         restored
             .restore_detached(previous, 0, |_| Ok(previous_pdf.to_vec()))
             .unwrap();
@@ -402,9 +408,14 @@ mod tests {
         drop(restored);
 
         let mut restored = Store::open(&database).unwrap();
+        assert_eq!(
+            restored.load().unwrap().workspace.cycles[0].individual_plans,
+            plans
+        );
         assert_eq!(restored.backup().unwrap(), source.backup().unwrap());
         let previous = restored.recover(2).unwrap();
         assert_eq!(previous.workspace.cycles[0].name, "Before restore");
+        assert_eq!(previous.workspace.cycles[0].individual_plans, other_plans);
         assert_eq!(
             restored.attachment_bytes(&[ID.into()]).unwrap()[0].bytes,
             previous_pdf

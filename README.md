@@ -3,8 +3,9 @@
 # Ankerzug
 
 Ankerzug hilft Trainerinnen und Trainern, das gemeinsame Bogensporttraining
-vom Saisonstart bis zum Hauptwettkampf zu planen. Die Desktop-App arbeitet lokal
-und offline auf Linux, macOS und Windows – ohne Benutzerkonto oder Cloud.
+vom Saisonstart bis zum Hauptwettkampf zu planen und individuelle Aufgaben zu
+vergeben. Die Desktop-App arbeitet lokal und offline auf Linux, macOS und
+Windows – ohne Benutzerkonto oder Cloud.
 
 ## Funktionen
 
@@ -14,6 +15,9 @@ und offline auf Linux, macOS und Windows – ohne Benutzerkonto oder Cloud.
   Einheiten umwandeln und Termine im Kalender oder in der Tabelle bearbeiten.
 - **Einheiten vorbereiten:** Inhalte, Zeiten, geplante Pfeilzahlen, Belastungsprofile
   und Material festlegen; Vorlagen und Inhaltsvorschläge nutzen und anpassen.
+- **Individualtraining planen:** Aufgaben je Schützin oder Schütze im Makrozyklus
+  planen, sortieren und als PDF mit Platz für Notizen ausgeben. Offene und
+  begonnene Aufgaben lassen sich in den nächsten Makrozyklus verschieben.
 - **Trainingsspiele sammeln:** Spiele mit Beschreibungen und PDF-Anhängen verwalten,
   in Einheiten einsetzen und als Spielpakete austauschen.
 - **Pläne teilen und drucken:** Einzelne Einheiten und Gesamtpläne als PDF ausgeben;
