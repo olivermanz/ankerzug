@@ -45,7 +45,11 @@ describe('MCP webview dispatcher', () => {
       capabilities: {},
       clientInfo: { name: 'test', version: '1' },
     });
-    expect(message(initialize).result.serverInfo.name).toBe('ankerzug-mcp-poc');
+    expect(message(initialize).result).toMatchObject({
+      serverInfo: { name: 'ankerzug-mcp-poc' },
+      capabilities: { resources: expect.any(Object) },
+      instructions: expect.stringContaining('resources/read'),
+    });
     expect((await rpc('notifications/initialized', {}, 'read', null)).status).toBe(202);
     for (const mode of ['read', 'readWrite'] as const) {
       expect(message(await rpc('tools/list', {}, mode)).result.tools).toEqual([
@@ -55,6 +59,41 @@ describe('MCP webview dispatcher', () => {
         }),
       ]);
     }
+  });
+
+  it.each(['read', 'readWrite'] as const)(
+    'lists and reads the domain reference in %s mode',
+    async (mode) => {
+      const documents = [
+        ['trainingsplanung', 'Trainingsplanung', '## Sonderzeiträume und Erholung'],
+        ['trainingseinheiten', 'Trainingseinheiten', '## Individuelle Aufgaben'],
+        ['belastungsplanung', 'Belastungsplanung', '## Geplante Pfeilzahlen'],
+      ];
+      const { resources } = message(await rpc('resources/list', {}, mode)).result;
+      expect(resources).toEqual(
+        documents.map(([name, title]) =>
+          expect.objectContaining({
+            name,
+            title,
+            uri: `ankerzug://domain/${name}`,
+            mimeType: 'text/markdown',
+            description: expect.any(String),
+          }),
+        ),
+      );
+      for (const [name, title, section] of documents) {
+        const uri = `ankerzug://domain/${name}`;
+        const { contents } = message(await rpc('resources/read', { uri }, mode)).result;
+        expect(contents).toEqual([{ uri, mimeType: 'text/markdown', text: expect.any(String) }]);
+        expect(contents[0].text).toContain(`# ${title} in Ankerzug`);
+        expect(contents[0].text).toContain(section);
+      }
+    },
+  );
+
+  it('rejects unregistered resource URIs', async () => {
+    const reply = message(await rpc('resources/read', { uri: 'ankerzug://domain/unknown' }));
+    expect(reply.error).toEqual(expect.objectContaining({ code: expect.any(Number) }));
   });
 
   it('supports per-request discovery with the 2026-07-28 envelope', async () => {
