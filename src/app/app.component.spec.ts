@@ -1215,14 +1215,69 @@ describe('MVP UI acceptance', () => {
     const exported = vi.spyOn(planner, 'exportSessionPdf').mockResolvedValue(undefined);
     const landscape = vi.spyOn(planner, 'exportSessionLandscapePdf').mockResolvedValue(undefined);
     await click('PDF A4 Portrait');
-    expect(exported).toHaveBeenCalledWith(cycle, session);
+    expect(exported).toHaveBeenCalledWith(cycle, session, true);
     expect(fixture.nativeElement.textContent).toContain('PDF im Viewer geöffnet.');
     await click('PDF A4 Landscape');
-    expect(landscape).toHaveBeenCalledWith(cycle, session);
+    expect(landscape).toHaveBeenCalledWith(cycle, session, true);
     exported.mockRejectedValueOnce(new Error('Kein Schreibzugriff'));
     await click('PDF A4 Portrait');
     expect(fixture.nativeElement.textContent).toContain('Kein Schreibzugriff');
     expect(fixture.componentInstance.exportingPdf()).toBe(false);
+  });
+  it('hides goals in both editors and exports while preserving them when applying a template', async () => {
+    const app = fixture.componentInstance;
+    const root = fixture.nativeElement as HTMLElement;
+    const workspace = structuredClone(compatibilityBackup.workspace) as Snapshot['workspace'];
+    const goal = 'Sauberen Ankerpunkt finden';
+    workspace.templates[0].contents[0].goals = goal;
+    stored = { revision: 1, workspace };
+    await app.planner.load();
+    const cycle = app.planner.workspace().cycles[0];
+    const template = app.planner.workspace().templates[0];
+    const session = cycle.sessions[0];
+    const goalFields = () =>
+      root.querySelectorAll<HTMLTextAreaElement>('textarea[maxlength="300"]');
+    const goalsCheckbox = () =>
+      root.querySelector<HTMLInputElement>('.general-settings-checkbox input')!;
+
+    await click('Einstellungen');
+    expect(goalsCheckbox().checked).toBe(true);
+    goalsCheckbox().click();
+    await render();
+    expect(access.saveUseGoals).toHaveBeenCalledWith(false);
+    await click('Vorlagen');
+    await click('Bearbeiten');
+    expect(goalFields()).toHaveLength(0);
+    await fill('Inhalte', 'Schussfolge üben');
+
+    app.open(cycle);
+    await click('Trainingseinheiten');
+    root.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!.click();
+    await fill('Vorlage', template.name);
+    await click('Auf 1 Einheiten anwenden');
+    await click('Vorlage übernehmen');
+    expect(session.contents[0]).toMatchObject({ content: 'Schussfolge üben', goals: goal });
+    await click('Öffnen →');
+    expect(goalFields()).toHaveLength(0);
+    await fill('Inhalte', 'Schussfolge gemeinsam üben');
+
+    const portrait = vi.spyOn(app.planner, 'exportSessionPdf').mockResolvedValue(undefined);
+    const landscape = vi
+      .spyOn(app.planner, 'exportSessionLandscapePdf')
+      .mockResolvedValue(undefined);
+    await click('PDF A4 Portrait');
+    await click('PDF A4 Landscape');
+    expect(portrait).toHaveBeenCalledWith(cycle, session, false);
+    expect(landscape).toHaveBeenCalledWith(cycle, session, false);
+    await app.planner.settled();
+    expect(stored.workspace.templates[0].contents[0].goals).toBe(goal);
+    expect(stored.workspace.cycles[0].sessions[0].contents[0].goals).toBe(goal);
+
+    await click('Einstellungen');
+    goalsCheckbox().click();
+    await click('Trainingseinheiten');
+    await click('Öffnen →');
+    expect(goalFields()[0].value).toBe(goal);
   });
   it('previews regeneration, resolves trainer conflicts, confirms removals, and reloads the saved aggregate', async () => {
     const planner = TestBed.inject(PlannerService);

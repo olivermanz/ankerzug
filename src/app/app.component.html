@@ -282,7 +282,7 @@
       <app-info [version]="appVersion()" />
     }
     @if (tab() === 'templates') {
-      <app-templates />
+      <app-templates [useGoals]="useGoals() === true" />
     }
     @if (tab() === 'individual-training') {
       @if (cycle(); as cycle) {
@@ -1533,13 +1533,17 @@
                         <option [value]="category">{{ contentTypeLabel(category) }}</option>
                       }
                     </select></label
-                  ><label class="wide"
-                    >Ziele<textarea
-                      [(ngModel)]="b.goals"
-                      maxlength="300"
-                      (ngModelChange)="contentChanged(s)"
-                    ></textarea></label
-                  ><label class="wide"
+                  >
+                  @if (useGoals()) {
+                    <label class="wide"
+                      >Ziele<textarea
+                        [(ngModel)]="b.goals"
+                        maxlength="300"
+                        (ngModelChange)="contentChanged(s)"
+                      ></textarea>
+                    </label>
+                  }
+                  <label class="wide"
                     >Inhalte<textarea
                       [(ngModel)]="b.content"
                       (ngModelChange)="contentChanged(s)"

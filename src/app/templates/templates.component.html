@@ -77,14 +77,18 @@
               type="number"
               min="1"
               [(ngModel)]="b.durationMinutes"
-              (ngModelChange)="planner.templateChanged(t)" /></label
-          ><label class="wide"
-            >Ziele<textarea
-              [(ngModel)]="b.goals"
-              maxlength="300"
               (ngModelChange)="planner.templateChanged(t)"
-            ></textarea></label
-          ><label class="wide"
+          /></label>
+          @if (useGoals()) {
+            <label class="wide"
+              >Ziele<textarea
+                [(ngModel)]="b.goals"
+                maxlength="300"
+                (ngModelChange)="planner.templateChanged(t)"
+              ></textarea>
+            </label>
+          }
+          <label class="wide"
             >Inhalte<textarea
               [(ngModel)]="b.content"
               rows="8"

@@ -92,6 +92,44 @@ describe('A4 training session PDF', () => {
     expect(values).toContain('Inhaltsdauer: 55 min');
     expect(values).not.toContain('999');
   });
+  it.each([
+    ['portrait', createSessionPdf, renderSessionPdf, 'Ziele: Schussroutine'],
+    ['landscape', createSessionLandscapePdf, renderSessionLandscapePdf, 'Schussroutine'],
+  ] as const)(
+    'omits hidden goals from the %s PDF and its glyph validation',
+    (_format, create, render, goalText) => {
+      const { cycle, session } = sample();
+      session.contents[0].goals = 'Schussroutine';
+      const doc = create(cycle, session, [], false);
+      const text = vi.spyOn(doc, 'text');
+      render(doc, cycle, session, [], false);
+      const values = () => text.mock.calls.map(([value]) => value);
+      expect(values()).not.toContain(goalText);
+      expect(values()).not.toContain('ZIEL');
+      expect(values()).toContain('Aufwärmen');
+      text.mockClear();
+      render(doc, cycle, session);
+      expect(values()).toContain(goalText);
+
+      session.contents[0].goals = '🎯';
+      expect(() => create(cycle, session)).toThrow('nicht unterstützt');
+      expect(() => create(cycle, session, [], false)).not.toThrow();
+      expect(session.contents[0].goals).toBe('🎯');
+    },
+  );
+  it('gives the landscape content column the full goal-column width, including on an empty plan', () => {
+    const { cycle, session } = sample();
+    const doc = createSessionLandscapePdf(cycle, session, [], false);
+    const rect = vi.spyOn(doc, 'rect');
+    const text = vi.spyOn(doc, 'text');
+    renderSessionLandscapePdf(doc, cycle, session, [], false);
+    expect(rect.mock.calls.filter(([x, , width]) => x === 61 && width === 144)).toHaveLength(3);
+    expect(rect.mock.calls.some(([, , width]) => width === 46)).toBe(false);
+    expect(text).toHaveBeenCalledWith('INHALT', 62.5, 30);
+    session.contents = [];
+    renderSessionLandscapePdf(doc, cycle, session, [], false);
+    expect(text).toHaveBeenCalledWith('Noch keine Trainingsinhalte geplant.', 62.5, 40);
+  });
   it('omits type, status and training areas from the exported plan', () => {
     const { cycle, session } = sample();
     session.areas = ['SCHIESSTECHNIK'];

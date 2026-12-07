@@ -1,5 +1,5 @@
 import { ContentAttachmentComponent } from '../attachments/content-attachment.component';
-import { Component, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, computed, inject, input, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { gameForms } from '../games/games';
 import { Content, Template } from '../models';
@@ -13,6 +13,7 @@ import { LibraryViewDirective } from '../shared/library-view.directive';
   templateUrl: './templates.component.html',
 })
 export class TemplatesComponent {
+  readonly useGoals = input.required<boolean>();
   readonly planner = inject(PlannerService);
   readonly draft = signal<Template | null>(null);
   readonly error = signal('');

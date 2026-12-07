@@ -155,7 +155,7 @@ export class AppComponent implements OnInit {
     this.exportingPdf.set(true);
     this.message.set('');
     try {
-      await this.planner.exportSessionPdf(cycle, session);
+      await this.planner.exportSessionPdf(cycle, session, this.useGoals() === true);
       this.message.set('PDF im Viewer geöffnet.');
     } catch (error) {
       this.message.set((error as Error).message || 'PDF konnte nicht exportiert werden.');
@@ -168,7 +168,7 @@ export class AppComponent implements OnInit {
     this.exportingPdf.set(true);
     this.message.set('');
     try {
-      await this.planner.exportSessionLandscapePdf(cycle, session);
+      await this.planner.exportSessionLandscapePdf(cycle, session, this.useGoals() === true);
       this.message.set('PDF im Viewer geöffnet.');
     } catch (error) {
       this.message.set((error as Error).message || 'PDF konnte nicht exportiert werden.');
@@ -428,6 +428,7 @@ export class AppComponent implements OnInit {
     ['individual-training', 'Individualtraining'],
   ];
   ngOnInit(): void {
+    void this.loadUseGoals();
     void this.planner.load();
     void this.mcp.attach();
     void this.protectNativeClose();
