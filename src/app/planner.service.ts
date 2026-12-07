@@ -849,7 +849,7 @@ export class PlannerService {
     this.changed();
     await this.settled();
   }
-  async exportSessionPdf(cycle: MacroCycle, session: Session): Promise<void> {
+  async exportSessionPdf(cycle: MacroCycle, session: Session, useGoals = true): Promise<void> {
     await this.settled();
     const cycleCopy = structuredClone(cycle);
     const sessionCopy = structuredClone(session);
@@ -859,6 +859,7 @@ export class PlannerService {
       cycleCopy,
       sessionCopy,
       structuredClone(this.workspace().games ?? []),
+      useGoals,
     );
     await appendSessionAttachments(document, sessionCopy, (content) =>
       this.contentAttachmentBytes(content),
@@ -866,7 +867,11 @@ export class PlannerService {
     const bytes = Array.from(new Uint8Array(document.output('arraybuffer')));
     return this.access.exportSessionPdf(sessionPdfFilename(sessionCopy), bytes);
   }
-  async exportSessionLandscapePdf(cycle: MacroCycle, session: Session): Promise<void> {
+  async exportSessionLandscapePdf(
+    cycle: MacroCycle,
+    session: Session,
+    useGoals = true,
+  ): Promise<void> {
     await this.settled();
     const cycleCopy = structuredClone(cycle);
     const sessionCopy = structuredClone(session);
@@ -876,6 +881,7 @@ export class PlannerService {
       cycleCopy,
       sessionCopy,
       structuredClone(this.workspace().games ?? []),
+      useGoals,
     );
     await appendSessionAttachments(document, sessionCopy, (content) =>
       this.contentAttachmentBytes(content),
