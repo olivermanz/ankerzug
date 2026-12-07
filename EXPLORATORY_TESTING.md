@@ -545,6 +545,15 @@ schema. The trace should contain a successful `mcp_tool_call` for
 Confirm that the tool works in both **Lesen** and **Lesen und Schreiben**.
 Run concurrent calls with distinct JSON-RPC IDs and verify both replies.
 Write denial is checked with an internal test double.
+
+With the same authenticated client in each access mode, list the resources
+and read `ankerzug://domain/trainingsplanung`,
+`ankerzug://domain/trainingseinheiten` and `ankerzug://domain/belastungsplanung`.
+Verify that each returns German text with MIME type `text/markdown` and that an
+unknown resource URI returns a protocol error. Ask the client how Ankerzug
+plans between two nearby A competitions and check whether it consults the
+training-planning resource and describes the configurable WP/UWV proposal.
+
 With authentication active, verify 401 without a credential or with an invalid
 credential. Rotate the token and verify the old value returns 401 and the copied
 new value works. Edit and save a token, then verify that clearing the field while

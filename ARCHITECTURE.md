@@ -891,6 +891,14 @@ finite response and its media type over a typed Tauri command. Rust returns
 503 when the webview is unavailable and 504 after a five-second IPC timeout.
 Pending requests are released on reply, timeout, window detach and shutdown.
 
+The Angular dispatcher also registers three static German Markdown resources
+under `ankerzug://domain/`: `trainingsplanung`, `trainingseinheiten` and
+`belastungsplanung`. The Angular text loader embeds these product reference
+files in the app bundle. Clients can list and read them in either access mode
+through `resources/list` and `resources/read`. The server instructions point
+clients to the reference. The resource URIs map to the bundled text at build
+time, with no workspace or filesystem lookup when a client reads a resource.
+
 MCP is disabled by default, with read mode and token authentication selected.
 The main window starts the listener if the saved preference is enabled. Saving
 settings can start or stop the listener without restarting the application.
