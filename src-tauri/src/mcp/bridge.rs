@@ -9,6 +9,7 @@ use tokio::sync::oneshot;
 pub(crate) struct Request {
     pub(super) id: String,
     pub(super) mode: AccessMode,
+    pub(super) share_archer_names: bool,
     pub(super) headers: HashMap<String, String>,
     pub(super) body: String,
 }
@@ -63,6 +64,7 @@ impl Bridge {
     pub(super) async fn dispatch(
         &self,
         mode: AccessMode,
+        share_archer_names: bool,
         headers: HashMap<String, String>,
         body: String,
         timeout: Duration,
@@ -84,6 +86,7 @@ impl Bridge {
             .send(Request {
                 id,
                 mode,
+                share_archer_names,
                 headers,
                 body,
             })
@@ -103,7 +106,13 @@ mod tests {
 
     async fn dispatch(bridge: &Bridge, body: &str, timeout: Duration) -> Result<Response, Failure> {
         bridge
-            .dispatch(AccessMode::ReadWrite, HashMap::new(), body.into(), timeout)
+            .dispatch(
+                AccessMode::ReadWrite,
+                false,
+                HashMap::new(),
+                body.into(),
+                timeout,
+            )
             .await
     }
 

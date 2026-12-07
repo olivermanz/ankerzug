@@ -8,6 +8,7 @@ export interface McpSettings {
   enabled: boolean;
   mode: McpAccessMode;
   authentication: boolean;
+  shareArcherNames: boolean;
   token: string;
 }
 

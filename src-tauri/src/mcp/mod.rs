@@ -160,6 +160,9 @@ pub(crate) async fn mcp_save(
 ) -> Result<Status, String> {
     require_main(&webview)?;
     let mut listener = state.listener.lock().await;
+    if !settings.authentication {
+        settings.share_archer_names = false;
+    }
     if settings.token.is_empty() {
         let current = state.shared.settings.read().unwrap();
         if settings.enabled && !current.enabled && current.token.is_empty() {

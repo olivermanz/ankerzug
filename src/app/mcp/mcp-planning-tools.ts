@@ -1,18 +1,12 @@
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { DEFAULT_CATEGORY_CATALOG, PERIOD_TYPES, phaseFor, POLICIES } from '../models';
+import { DEFAULT_CATEGORY_CATALOG, PERIOD_TYPES, PHASES, phaseFor, POLICIES } from '../models';
 import type { MacroCycle, Snapshot } from '../models';
 import { localDate, validDate } from '../planning';
 
 const date = z.iso.date().refine(validDate, 'Expected a real calendar date in YYYY-MM-DD format.');
-const querySchema = z.strictObject({
+const pageSchema = z.strictObject({
   macrocycleId: z.string().min(1).optional().describe('Makrozyklus-ID. Ohne ID alle Makrozyklen.'),
-  from: date.optional().describe('Inklusiver Beginn im Format YYYY-MM-DD.'),
-  to: date.optional().describe('Inklusives Ende im Format YYYY-MM-DD.'),
-  order: z
-    .enum(['asc', 'desc'])
-    .optional()
-    .describe('Sortierung nach Termin oder Beginn. Standard: asc.'),
   limit: z.number().int().min(1).max(100).optional().describe('Treffer pro Seite. Standard: 25.'),
   offset: z
     .number()
@@ -21,11 +15,36 @@ const querySchema = z.strictObject({
     .optional()
     .describe('Für weitere Treffer nextOffset aus der Antwort verwenden.'),
 });
+const querySchema = pageSchema.extend({
+  from: date.optional().describe('Inklusiver Beginn im Format YYYY-MM-DD.'),
+  to: date.optional().describe('Inklusives Ende im Format YYYY-MM-DD.'),
+  order: z
+    .enum(['asc', 'desc'])
+    .optional()
+    .describe('Sortierung nach Termin oder Beginn. Standard: asc.'),
+});
 type Query = z.infer<typeof querySchema>;
 
 type DatedEntry = { id: string } & (
-  { date: string; startTime?: string } | { startDate: string; endDate: string }
+  { date: string; startTime?: string } | { startDate: string | null; endDate: string | null }
 );
+
+function selectedCycles(snapshot: Snapshot, query: Query): MacroCycle[] {
+  return snapshot.workspace.cycles.filter(
+    (cycle) => query.macrocycleId === undefined || cycle.id === query.macrocycleId,
+  );
+}
+
+function page<Entry>(matches: Entry[], query: Query, project: (entry: Entry) => object) {
+  const offset = query.offset ?? 0;
+  const end = offset + (query.limit ?? 25);
+  return {
+    today: localDate(),
+    total: matches.length,
+    nextOffset: end < matches.length ? end : null,
+    items: matches.slice(offset, end).map(project),
+  };
+}
 
 function listEntries<Entry extends DatedEntry>(
   snapshot: Snapshot,
@@ -33,38 +52,27 @@ function listEntries<Entry extends DatedEntry>(
   entries: (cycle: MacroCycle) => Entry[],
   project: (entry: Entry, cycle: MacroCycle) => object,
 ) {
-  const matches = snapshot.workspace.cycles
-    .filter((cycle) => query.macrocycleId === undefined || cycle.id === query.macrocycleId)
-    .flatMap((cycle) =>
-      entries(cycle).flatMap((entry) => {
-        const start = 'date' in entry ? entry.date : entry.startDate;
-        const end = 'date' in entry ? entry.date : entry.endDate;
-        if ((query.from && end < query.from) || (query.to && start > query.to)) return [];
-        const time = 'date' in entry ? (entry.startTime ?? '') : '';
-        return [{ cycle, entry, start, time }];
-      }),
-    );
+  const matches = selectedCycles(snapshot, query).flatMap((cycle) =>
+    entries(cycle).flatMap((entry) => {
+      const start = 'date' in entry ? entry.date : (entry.startDate ?? entry.endDate);
+      const end = 'date' in entry ? entry.date : (entry.endDate ?? entry.startDate);
+      if (query.from && (!end || end < query.from)) return [];
+      if (query.to && (!start || start > query.to)) return [];
+      const time = 'date' in entry ? (entry.startTime ?? '') : '';
+      return [{ cycle, entry, start, time }];
+    }),
+  );
   const direction = query.order === 'desc' ? -1 : 1;
   matches.sort(
     (a, b) =>
+      Number(a.start === null) - Number(b.start === null) ||
       direction *
-      (a.start.localeCompare(b.start) ||
-        a.time.localeCompare(b.time) ||
-        a.cycle.id.localeCompare(b.cycle.id) ||
-        a.entry.id.localeCompare(b.entry.id)),
+        ((a.start ?? '').localeCompare(b.start ?? '') ||
+          a.time.localeCompare(b.time) ||
+          a.cycle.id.localeCompare(b.cycle.id) ||
+          a.entry.id.localeCompare(b.entry.id)),
   );
-  const offset = query.offset ?? 0;
-  const end = offset + (query.limit ?? 25);
-  return {
-    today: localDate(),
-    total: matches.length,
-    nextOffset: end < matches.length ? end : null,
-    items: matches.slice(offset, end).map(({ cycle, entry }) => project(entry, cycle)),
-  };
-}
-
-function cycleReference(cycle: MacroCycle) {
-  return { macrocycleId: cycle.id, macrocycleName: cycle.name };
+  return page(matches, query, ({ cycle, entry }) => project(entry, cycle));
 }
 
 function searchText(text: string): string {
@@ -74,29 +82,46 @@ function searchText(text: string): string {
 export function registerPlanningTools(
   server: McpServer,
   readSnapshot: () => Promise<Snapshot>,
+  shareArcherNames: boolean,
   runRead: (run: () => Promise<CallToolResult>) => Promise<CallToolResult>,
 ): void {
+  // Names may be copied into shared training blocks or entered in any free-text field.
+  const privateFields = <Fields extends object>(fields: Fields) => (shareArcherNames ? fields : {});
+  const cycleReference = (cycle: MacroCycle) => ({
+    macrocycleId: cycle.id,
+    ...privateFields({ macrocycleName: cycle.name }),
+  });
+  const publicCategories = new Map(DEFAULT_CATEGORY_CATALOG.map(({ code, name }) => [code, name]));
+  const visiblePhase = (type: string) =>
+    shareArcherNames || Object.hasOwn(PHASES, type) ? type : undefined;
+
   function register<Args extends Query>(
     name: string,
     description: string,
     inputSchema: z.ZodType<Args>,
     select: (snapshot: Snapshot, query: Args) => ReturnType<typeof listEntries>,
+    validate?: (query: Args) => string | undefined,
   ) {
     server.registerTool(
       name,
       {
         description:
           description +
+          ' Freitexte und Schützennamen erfordern die Freigabe in den MCP-Einstellungen.' +
           ' Die Antwort enthält das lokale Datum (today), die Trefferzahl (total), items und nextOffset.',
         annotations: { readOnlyHint: true },
         inputSchema,
       },
       (query) =>
         runRead(async () => {
-          if (query.from && query.to && query.from > query.to) {
+          const error =
+            query.from && query.to && query.from > query.to
+              ? 'Der Beginn darf nicht nach dem Ende liegen.'
+              : validate?.(query);
+          if (error) {
             return {
               isError: true,
-              content: [{ type: 'text', text: 'Der Beginn darf nicht nach dem Ende liegen.' }],
+              content: [{ type: 'text', text: error }],
             };
           }
           let snapshot: Snapshot;
@@ -133,7 +158,7 @@ export function registerPlanningTools(
         (cycle) => [cycle],
         (cycle) => ({
           id: cycle.id,
-          name: cycle.name,
+          ...privateFields({ name: cycle.name }),
           startDate: cycle.startDate,
           endDate: cycle.endDate,
           mainCompetitionId: cycle.mainCompetitionId,
@@ -158,14 +183,19 @@ export function registerPlanningTools(
         query,
         (cycle) =>
           cycle.mesocycles.filter(
-            (phase) => !query.phaseType || searchText(phase.type) === searchText(query.phaseType),
+            (phase) =>
+              !query.phaseType ||
+              searchText(visiblePhase(phase.type) ?? '') === searchText(query.phaseType),
           ),
         (phase, cycle) => ({
           ...cycleReference(cycle),
           id: phase.id,
-          name: phase.name,
-          type: phase.type,
-          typeLabel: phaseFor(cycle.planning, phase.type)?.label ?? phase.type,
+          type: visiblePhase(phase.type),
+          typeLabel: shareArcherNames
+            ? (phaseFor(cycle.planning, phase.type)?.label ?? phase.type)
+            : Object.hasOwn(PHASES, phase.type)
+              ? PHASES[phase.type]
+              : undefined,
           startDate: phase.startDate,
           endDate: phase.endDate,
           sequenceNumber: phase.sequenceNumber,
@@ -173,10 +203,13 @@ export function registerPlanningTools(
           volume: phase.volume,
           intensity: phase.intensity,
           competitionSpecificity: phase.competitionSpecificity,
-          description: phase.description,
-          technicalPriority: phase.technicalPriority,
-          physicalPriority: phase.physicalPriority,
-          mentalPriority: phase.mentalPriority,
+          ...privateFields({
+            name: phase.name,
+            description: phase.description,
+            technicalPriority: phase.technicalPriority,
+            physicalPriority: phase.physicalPriority,
+            mentalPriority: phase.mentalPriority,
+          }),
         }),
       ),
   );
@@ -202,9 +235,12 @@ export function registerPlanningTools(
         ),
     }),
     (snapshot, query) => {
-      const categories = new Map(
-        (snapshot.sessionTypes ?? DEFAULT_CATEGORY_CATALOG).map(({ code, name }) => [code, name]),
-      );
+      const categories =
+        shareArcherNames && snapshot.sessionTypes
+          ? new Map(snapshot.sessionTypes.map(({ code, name }) => [code, name]))
+          : publicCategories;
+      const visibleCode = (code: string) =>
+        shareArcherNames || publicCategories.has(code) ? code : undefined;
       const games = new Map(snapshot.workspace.games?.map(({ id, name }) => [id, name]));
       const terms = query.search ? searchText(query.search).split(/\s+/) : [];
       return listEntries(
@@ -215,7 +251,7 @@ export function registerPlanningTools(
             if (query.status && session.status !== query.status) return false;
             if (
               query.sessionType &&
-              searchText(session.sessionType) !== searchText(query.sessionType)
+              searchText(visibleCode(session.sessionType) ?? '') !== searchText(query.sessionType)
             )
               return false;
             if (!terms.length) return true;
@@ -243,41 +279,50 @@ export function registerPlanningTools(
         (session, cycle) => ({
           ...cycleReference(cycle),
           id: session.id,
-          name: session.name,
           date: session.date,
           startTime: session.startTime,
           plannedDuration: session.plannedDuration,
-          slotLocation:
-            cycle.slots.find((slot) => slot.id === session.sourceTrainingSlotId)?.location ?? null,
           mesocycleId: session.mesoCycleId,
           status: session.status,
           individuallyPlanned: session.individuallyPlanned,
-          sessionType: session.sessionType,
-          sessionTypeLabel: categories.get(session.sessionType) ?? session.sessionType,
+          sessionType: visibleCode(session.sessionType),
+          sessionTypeLabel: categories.get(session.sessionType) ?? visibleCode(session.sessionType),
           reduced: session.reduced,
           volume: session.volume,
           intensity: session.intensity,
           competitionSpecificity: session.competitionSpecificity,
           plannedArrowCount: session.plannedArrowCount,
-          notes: session.notes,
+          ...privateFields({
+            name: session.name,
+            notes: session.notes,
+            slotLocation:
+              cycle.slots.find((slot) => slot.id === session.sourceTrainingSlotId)?.location ??
+              null,
+          }),
           contents: session.contents.map((block) => ({
             id: block.id,
             startOffsetMinutes: block.startOffsetMinutes,
             durationMinutes: block.durationMinutes,
-            category: block.category,
-            categoryLabel: categories.get(block.category) ?? block.category,
-            subcategory: block.subcategory,
-            goals: block.goals,
-            content: block.content,
-            material: block.material,
-            exerciseReference: block.exerciseReference,
-            gameName: block.gameId ? (games.get(block.gameId) ?? null) : null,
+            category: visibleCode(block.category),
+            categoryLabel: categories.get(block.category) ?? visibleCode(block.category),
             plannedArrowCount: block.plannedArrowCount,
-            notes: block.notes,
+            ...privateFields({
+              subcategory: block.subcategory,
+              goals: block.goals,
+              content: block.content,
+              material: block.material,
+              exerciseReference: block.exerciseReference,
+              gameName: block.gameId ? (games.get(block.gameId) ?? null) : null,
+              notes: block.notes,
+            }),
           })),
         }),
       );
     },
+    (query) =>
+      query.search && !shareArcherNames
+        ? 'Die Freitextsuche erfordert die Freigabe in den MCP-Einstellungen.'
+        : undefined,
   );
 
   register(
@@ -294,7 +339,10 @@ export function registerPlanningTools(
           ),
         (competition, cycle) => ({
           ...cycleReference(cycle),
-          ...competition,
+          id: competition.id,
+          date: competition.date,
+          priority: competition.priority,
+          ...privateFields({ name: competition.name, location: competition.location }),
           isMainCompetition: competition.id === cycle.mainCompetitionId,
         }),
       ),
@@ -319,7 +367,7 @@ export function registerPlanningTools(
         (period, cycle) => ({
           ...cycleReference(cycle),
           id: period.id,
-          name: period.name,
+          ...privateFields({ name: period.name }),
           startDate: period.startDate,
           endDate: period.endDate,
           type: period.type,
@@ -327,6 +375,66 @@ export function registerPlanningTools(
           trainingPolicy: period.trainingPolicy,
           trainingPolicyLabel: POLICIES[period.trainingPolicy],
           durationPercent: period.durationPercent,
+        }),
+      ),
+  );
+
+  register(
+    'list_individual_training_plans',
+    'Liest gespeicherte Individualtrainingspläne in Planreihenfolge mit Plan-ID (archerPlanId), Altersklasse und Aufgabenanzahl. Bei Freigabe enthält die Antwort auch Namen und Bogenklasse.',
+    pageSchema,
+    (snapshot, query) =>
+      page(
+        selectedCycles(snapshot, query).flatMap((cycle) =>
+          (cycle.individualPlans ?? []).map((plan) => ({ cycle, plan })),
+        ),
+        query,
+        ({ cycle, plan }) => ({
+          ...cycleReference(cycle),
+          archerPlanId: plan.id,
+          ageClass: plan.ageClass,
+          taskCount: plan.tasks.length,
+          ...privateFields({ name: plan.name, bowClass: plan.bowClass }),
+        }),
+      ),
+  );
+
+  register(
+    'list_individual_training_tasks',
+    'Liest gespeicherte individuelle Aufgaben mit Status, Datumsgrenzen und geplanter Pfeilzahl. Eine einzelne Datumsgrenze gilt als Termin. Aufgaben ohne Datum erscheinen nur ohne Datumsfilter. Titel und Beschreibung erscheinen bei Freigabe.',
+    querySchema.extend({
+      archerPlanId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('Plan-ID aus list_individual_training_plans.'),
+      status: z.enum(['open', 'started', 'completed']).optional(),
+    }),
+    (snapshot, query) =>
+      listEntries(
+        snapshot,
+        query,
+        (cycle) =>
+          (cycle.individualPlans ?? [])
+            .filter((plan) => query.archerPlanId === undefined || plan.id === query.archerPlanId)
+            .flatMap((plan) =>
+              plan.tasks
+                .filter((task) => query.status === undefined || task.status === query.status)
+                .map((task) => ({ ...task, archerPlanId: plan.id })),
+            ),
+        (task, cycle) => ({
+          ...cycleReference(cycle),
+          archerPlanId: task.archerPlanId,
+          id: task.id,
+          startDate: task.startDate,
+          endDate: task.endDate,
+          status: task.status,
+          sessionType:
+            shareArcherNames || publicCategories.has(task.sessionType)
+              ? task.sessionType
+              : undefined,
+          plannedArrowCount: task.arrowCount,
+          ...privateFields({ title: task.title, description: task.description }),
         }),
       ),
   );
