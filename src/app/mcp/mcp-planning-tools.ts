@@ -1,12 +1,11 @@
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { DEFAULT_CATEGORY_CATALOG, PERIOD_TYPES, PHASES, phaseFor, POLICIES } from '../models';
-import type { MacroCycle, Snapshot } from '../models';
+import type { Content, MacroCycle, Snapshot } from '../models';
 import { localDate, validDate } from '../planning';
 
 const date = z.iso.date().refine(validDate, 'Expected a real calendar date in YYYY-MM-DD format.');
-const pageSchema = z.strictObject({
-  macrocycleId: z.string().min(1).optional().describe('Makrozyklus-ID. Ohne ID alle Makrozyklen.'),
+const paginationSchema = z.strictObject({
   limit: z.number().int().min(1).max(100).optional().describe('Treffer pro Seite. Standard: 25.'),
   offset: z
     .number()
@@ -14,6 +13,9 @@ const pageSchema = z.strictObject({
     .nonnegative()
     .optional()
     .describe('Für weitere Treffer nextOffset aus der Antwort verwenden.'),
+});
+const pageSchema = paginationSchema.extend({
+  macrocycleId: z.string().min(1).optional().describe('Makrozyklus-ID. Ohne ID alle Makrozyklen.'),
 });
 const querySchema = pageSchema.extend({
   from: date.optional().describe('Inklusiver Beginn im Format YYYY-MM-DD.'),
@@ -35,7 +37,11 @@ function selectedCycles(snapshot: Snapshot, query: Query): MacroCycle[] {
   );
 }
 
-function page<Entry>(matches: Entry[], query: Query, project: (entry: Entry) => object) {
+function page<Entry>(
+  matches: Entry[],
+  query: z.infer<typeof paginationSchema>,
+  project: (entry: Entry) => object,
+) {
   const offset = query.offset ?? 0;
   const end = offset + (query.limit ?? 25);
   return {
@@ -94,6 +100,42 @@ export function registerPlanningTools(
   const publicCategories = new Map(DEFAULT_CATEGORY_CATALOG.map(({ code, name }) => [code, name]));
   const visiblePhase = (type: string) =>
     shareArcherNames || Object.hasOwn(PHASES, type) ? type : undefined;
+  const sessionTypeFilter = z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Kürzel des Einheitentyps, z. B. ET für Elementetraining.');
+
+  function contentProjection(snapshot: Snapshot) {
+    const categories =
+      shareArcherNames && snapshot.sessionTypes
+        ? new Map(snapshot.sessionTypes.map(({ code, name }) => [code, name]))
+        : publicCategories;
+    const visibleCode = (code: string) =>
+      shareArcherNames || publicCategories.has(code) ? code : undefined;
+    const games = new Map(
+      shareArcherNames ? snapshot.workspace.games?.map(({ id, name }) => [id, name]) : undefined,
+    );
+    const projectBlock = (block: Content) => ({
+      id: block.id,
+      startOffsetMinutes: block.startOffsetMinutes,
+      durationMinutes: block.durationMinutes,
+      category: visibleCode(block.category),
+      categoryLabel: categories.get(block.category) ?? visibleCode(block.category),
+      plannedArrowCount: block.plannedArrowCount,
+      ...privateFields({
+        subcategory: block.subcategory,
+        goals: block.goals,
+        content: block.content,
+        material: block.material,
+        exerciseReference: block.exerciseReference,
+        gameName: block.gameId ? (games.get(block.gameId) ?? null) : null,
+        notes: block.notes,
+      }),
+    });
+    return { categories, visibleCode, games, projectBlock };
+  }
 
   function register<Args extends Query>(
     name: string,
@@ -219,12 +261,13 @@ export function registerPlanningTools(
     'Liest gespeicherte Trainingseinheiten mit Termin, Status, Inhaltsplanung und Trainingsblöcken. planned bedeutet terminlich geplant, individuallyPlanned beschreibt die Inhaltsplanung. cancelled ist ausgefallen, moved ist der verschobene Ursprungstermin. Für die letzte durchgeführte Einheit status=completed, order=desc und limit=1 verwenden.',
     querySchema.extend({
       status: z.enum(['planned', 'completed', 'cancelled', 'moved']).optional(),
-      sessionType: z
-        .string()
-        .trim()
-        .min(1)
+      sessionType: sessionTypeFilter,
+      individuallyPlanned: z
+        .boolean()
         .optional()
-        .describe('Kürzel des Einheitentyps, z. B. ET für Elementetraining.'),
+        .describe(
+          'false: Inhalte noch nicht individuell geplant. Mit status=planned für anstehende Termine kombinieren.',
+        ),
       search: z
         .string()
         .trim()
@@ -235,13 +278,7 @@ export function registerPlanningTools(
         ),
     }),
     (snapshot, query) => {
-      const categories =
-        shareArcherNames && snapshot.sessionTypes
-          ? new Map(snapshot.sessionTypes.map(({ code, name }) => [code, name]))
-          : publicCategories;
-      const visibleCode = (code: string) =>
-        shareArcherNames || publicCategories.has(code) ? code : undefined;
-      const games = new Map(snapshot.workspace.games?.map(({ id, name }) => [id, name]));
+      const { categories, visibleCode, games, projectBlock } = contentProjection(snapshot);
       const terms = query.search ? searchText(query.search).split(/\s+/) : [];
       return listEntries(
         snapshot,
@@ -249,6 +286,11 @@ export function registerPlanningTools(
         (cycle) =>
           cycle.sessions.filter((session) => {
             if (query.status && session.status !== query.status) return false;
+            if (
+              query.individuallyPlanned !== undefined &&
+              session.individuallyPlanned !== query.individuallyPlanned
+            )
+              return false;
             if (
               query.sessionType &&
               searchText(visibleCode(session.sessionType) ?? '') !== searchText(query.sessionType)
@@ -299,23 +341,7 @@ export function registerPlanningTools(
               cycle.slots.find((slot) => slot.id === session.sourceTrainingSlotId)?.location ??
               null,
           }),
-          contents: session.contents.map((block) => ({
-            id: block.id,
-            startOffsetMinutes: block.startOffsetMinutes,
-            durationMinutes: block.durationMinutes,
-            category: visibleCode(block.category),
-            categoryLabel: categories.get(block.category) ?? visibleCode(block.category),
-            plannedArrowCount: block.plannedArrowCount,
-            ...privateFields({
-              subcategory: block.subcategory,
-              goals: block.goals,
-              content: block.content,
-              material: block.material,
-              exerciseReference: block.exerciseReference,
-              gameName: block.gameId ? (games.get(block.gameId) ?? null) : null,
-              notes: block.notes,
-            }),
-          })),
+          contents: session.contents.map(projectBlock),
         }),
       );
     },
@@ -323,6 +349,28 @@ export function registerPlanningTools(
       query.search && !shareArcherNames
         ? 'Die Freitextsuche erfordert die Freigabe in den MCP-Einstellungen.'
         : undefined,
+  );
+
+  register(
+    'list_training_templates',
+    'Liest gespeicherte Trainingseinheit-Vorlagen in Bibliotheksreihenfolge mit Einheitentyp, Standarddauer in Minuten und Trainingsblöcken. Die Vorlagenbibliothek gilt für alle Makrozyklen.',
+    paginationSchema.extend({ sessionType: sessionTypeFilter }),
+    (snapshot, query) => {
+      const { categories, visibleCode, projectBlock } = contentProjection(snapshot);
+      const type = query.sessionType ? searchText(query.sessionType) : undefined;
+      const templates = snapshot.workspace.templates.filter(
+        (template) =>
+          type === undefined || searchText(visibleCode(template.sessionType) ?? '') === type,
+      );
+      return page(templates, query, (template) => ({
+        id: template.id,
+        sessionType: visibleCode(template.sessionType),
+        sessionTypeLabel: categories.get(template.sessionType) ?? visibleCode(template.sessionType),
+        defaultDuration: template.defaultDuration,
+        ...privateFields({ name: template.name, description: template.description }),
+        contents: template.contents.map(projectBlock),
+      }));
+    },
   );
 
   register(
