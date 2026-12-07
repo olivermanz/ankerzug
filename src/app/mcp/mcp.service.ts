@@ -55,11 +55,10 @@ export class McpService {
     request: McpRequest,
     dispatch: typeof import('./mcp-transport').dispatchMcp,
   ): Promise<void> {
-    const response = await dispatch(request, getVersion).catch(() => ({
-      status: 502,
-      contentType: null,
-      body: 'MCP webview request failed',
-    }));
+    const response = await dispatch(request, {
+      readAppVersion: getVersion,
+      readSnapshot: () => this.data.load(),
+    }).catch(() => ({ status: 502, contentType: null, body: 'MCP webview request failed' }));
     // A lost IPC reply is reported to the HTTP caller by the native timeout.
     await this.data.call('mcp_reply', { id: request.id, response }).catch(() => undefined);
   }

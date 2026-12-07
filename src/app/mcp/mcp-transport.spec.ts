@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { dispatchMcp, runMcpTool, type McpAccessMode } from './mcp-transport';
+import fixture from '../../../fixtures/workspace-v2.json';
+import type { Snapshot } from '../models';
+import { localDate } from '../planning';
+import { dispatchMcp, runMcpTool, type McpAccessMode, type McpReaders } from './mcp-transport';
 
 const headers = {
   'content-type': 'application/json',
@@ -7,13 +10,18 @@ const headers = {
 };
 
 const readVersion = async () => '7.12.9-test';
+const readFixture = async (): Promise<Snapshot> => ({
+  revision: 1,
+  workspace: structuredClone(fixture.workspace) as Snapshot['workspace'],
+});
+const readers: McpReaders = { readAppVersion: readVersion, readSnapshot: readFixture };
 
 function rpc(
   method: string,
   params?: object,
   mode: McpAccessMode = 'read',
   id: number | null = 1,
-  readAppVersion = readVersion,
+  overrides: Partial<McpReaders> = {},
 ) {
   return dispatchMcp(
     {
@@ -22,7 +30,7 @@ function rpc(
       headers,
       body: JSON.stringify({ jsonrpc: '2.0', ...(id !== null && { id }), method, params }),
     },
-    readAppVersion,
+    { ...readers, ...overrides },
   );
 }
 
@@ -39,7 +47,7 @@ function message(response: Awaited<ReturnType<typeof rpc>>) {
 }
 
 describe('MCP webview dispatcher', () => {
-  it('initializes and advertises only the parameterless version tool in both modes', async () => {
+  it('advertises the version and read-only planning tools in both modes', async () => {
     const initialize = await rpc('initialize', {
       protocolVersion: '2025-11-25',
       capabilities: {},
@@ -56,13 +64,22 @@ describe('MCP webview dispatcher', () => {
     }
     expect((await rpc('notifications/initialized', {}, 'read', null)).status).toBe(202);
     for (const mode of ['read', 'readWrite'] as const) {
-      expect(message(await rpc('tools/list', {}, mode)).result.tools).toEqual([
+      const readSnapshot = vi.fn(readFixture);
+      expect(message(await rpc('tools/list', {}, mode, 1, { readSnapshot })).result.tools).toEqual([
         expect.objectContaining({
           name: 'get_version',
           description: expect.stringContaining('ankerzug://domain/trainingsplanung'),
           inputSchema: expect.objectContaining({ properties: {}, additionalProperties: false }),
         }),
+        ...[
+          'list_macrocycles',
+          'list_mesocycles',
+          'list_training_sessions',
+          'list_competitions',
+          'list_special_periods',
+        ].map((name) => expect.objectContaining({ name, annotations: { readOnlyHint: true } })),
       ]);
+      expect(readSnapshot).not.toHaveBeenCalled();
     }
   });
 
@@ -121,7 +138,7 @@ describe('MCP webview dispatcher', () => {
           },
         }),
       },
-      readVersion,
+      readers,
     );
     expect(message(response).result).toMatchObject({
       supportedVersions: expect.arrayContaining([revision]),
@@ -135,7 +152,9 @@ describe('MCP webview dispatcher', () => {
       modes.map(async (mode, id) => {
         const getVersion = vi.fn(async () => `7.12.${id}-test`);
         const reply = message(
-          await rpc('tools/call', { name: 'get_version' }, mode, id, getVersion),
+          await rpc('tools/call', { name: 'get_version' }, mode, id, {
+            readAppVersion: getVersion,
+          }),
         );
         expect(reply.id).toBe(id);
         expect(reply.result.content).toEqual([]);
@@ -152,7 +171,9 @@ describe('MCP webview dispatcher', () => {
       { name: 'echo' },
       { name: 'write_probe' },
     ]) {
-      const reply = message(await rpc('tools/call', input, 'readWrite', 1, getVersion));
+      const reply = message(
+        await rpc('tools/call', input, 'readWrite', 1, { readAppVersion: getVersion }),
+      );
       expect(reply.result?.isError ?? Boolean(reply.error)).toBe(true);
     }
     expect(getVersion).not.toHaveBeenCalled();
@@ -167,8 +188,169 @@ describe('MCP webview dispatcher', () => {
   });
 
   it('returns defined protocol errors for malformed requests', async () => {
-    const result = await dispatchMcp({ id: 'ipc', mode: 'read', headers, body: '{' }, readVersion);
+    const result = await dispatchMcp({ id: 'ipc', mode: 'read', headers, body: '{' }, readers);
     expect(result.status).toBe(400);
     expect(JSON.parse(result.body).error.code).toBe(-32700);
+  });
+});
+
+describe('MCP saved planning queries', () => {
+  async function call(
+    name: string,
+    args: object,
+    mode: McpAccessMode = 'read',
+    readSnapshot = readFixture,
+  ) {
+    return message(await rpc('tools/call', { name, arguments: args }, mode, 1, { readSnapshot }));
+  }
+
+  it.each(['read', 'readWrite'] as const)(
+    'queries dates, session status and contents in %s mode',
+    async (mode) => {
+      const snapshot = await readFixture();
+      const [cycle] = snapshot.workspace.cycles;
+      const [session] = cycle.sessions;
+      session.sessionType = 'ET';
+      session.contents[0].content = 'Griffdruck am Bogengriff';
+      cycle.sessions.push(
+        { ...session, id: 'more-recent', date: '2026-10-04' },
+        { ...session, id: 'moved-origin', date: '2026-10-05', status: 'moved' },
+        { ...session, id: 'cancelled', date: '2026-10-06', status: 'cancelled' },
+        {
+          ...session,
+          id: 'planned',
+          date: '2026-10-07',
+          status: 'planned',
+          individuallyPlanned: true,
+        },
+      );
+      const readSnapshot = vi.fn(async () => snapshot);
+      const latest = await call(
+        'list_training_sessions',
+        {
+          search: 'ELEMENTETRAINING bogengriff',
+          status: 'completed',
+          to: '2026-10-07',
+          order: 'desc',
+          limit: 1,
+        },
+        mode,
+        readSnapshot,
+      );
+      expect(latest.result.structuredContent).toEqual({
+        today: localDate(),
+        total: 2,
+        nextOffset: 1,
+        items: [
+          expect.objectContaining({
+            id: 'more-recent',
+            macrocycleId: cycle.id,
+            status: 'completed',
+            individuallyPlanned: false,
+            sessionTypeLabel: 'Elementetraining',
+            contents: [expect.objectContaining({ content: 'Griffdruck am Bogengriff' })],
+          }),
+        ],
+      });
+      expect(JSON.parse(latest.result.content[0].text)).toEqual(latest.result.structuredContent);
+      expect(latest.result.structuredContent.items[0]).not.toHaveProperty('actualArrowCount');
+
+      const range = { from: '2026-10-05', to: '2026-10-07' };
+      const week = await call('list_training_sessions', range, mode, readSnapshot);
+      expect(week.result.structuredContent.items).toMatchObject([
+        { id: 'moved-origin', status: 'moved' },
+        { id: 'cancelled', status: 'cancelled' },
+        { id: 'planned', status: 'planned', individuallyPlanned: true },
+      ]);
+      const day = await call(
+        'list_training_sessions',
+        { from: range.to, to: range.to },
+        mode,
+        readSnapshot,
+      );
+      expect(day.result.structuredContent.items).toMatchObject([{ id: 'planned' }]);
+      expect(readSnapshot).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('finds overlapping cycles, VP2 and school holidays, plus the next A competition', async () => {
+    const cycle = { macrocycleId: 'cycle-fixture' };
+    const macrocycles = await call('list_macrocycles', { from: '2026-12-27', to: '2026-12-27' });
+    expect(macrocycles.result.structuredContent.items).toMatchObject([
+      { id: 'cycle-fixture', endDate: '2026-12-27', mainCompetitionId: 'migrated-main-0' },
+    ]);
+    const phases = await call('list_mesocycles', {
+      ...cycle,
+      phaseType: 'vp2',
+      from: '2026-12-06',
+    });
+    expect(phases.result.structuredContent.items).toMatchObject([
+      { ...cycle, type: 'VP2', endDate: '2026-12-06' },
+    ]);
+    const periods = await call('list_special_periods', {
+      ...cycle,
+      type: 'school',
+      from: '2026-10-25',
+    });
+    expect(periods.result.structuredContent.items).toMatchObject([
+      {
+        ...cycle,
+        type: 'school',
+        startDate: '2026-10-12',
+        endDate: '2026-10-25',
+        trainingPolicy: 'suspended',
+      },
+    ]);
+    const competitions = await call('list_competitions', {
+      priority: 'A',
+      from: '2026-12-07',
+      limit: 1,
+    });
+    expect(competitions.result.structuredContent.items).toMatchObject([
+      {
+        ...cycle,
+        id: 'competition-second',
+        priority: 'A',
+        date: '2026-12-20',
+        isMainCompetition: false,
+      },
+    ]);
+    const noMatches = await call('list_training_sessions', { macrocycleId: 'unknown' });
+    expect(noMatches.result.structuredContent).toMatchObject({
+      items: [],
+      total: 0,
+      nextOffset: null,
+    });
+    const page = await call('list_competitions', { offset: 1, limit: 1 });
+    expect(page.result.structuredContent).toMatchObject({
+      items: [{ id: 'competition-second' }],
+      total: 2,
+      nextOffset: null,
+    });
+  });
+
+  it('rejects invalid filters before storage access and reports load failures as tool errors', async () => {
+    const readSnapshot = vi.fn(async () => {
+      throw new Error('private storage detail');
+    });
+    for (const args of [
+      { from: '2026-02-29' },
+      { from: '0000-01-01' },
+      { from: '2026-09-01', to: '2026-08-31' },
+      { status: 'confirmed' },
+      { unexpected: true },
+    ]) {
+      const reply = await call('list_training_sessions', args, 'read', readSnapshot);
+      expect(reply.result?.isError ?? Boolean(reply.error)).toBe(true);
+    }
+    expect(readSnapshot).not.toHaveBeenCalled();
+    const reply = await call('list_training_sessions', {}, 'read', readSnapshot);
+    expect(reply.result).toMatchObject({
+      isError: true,
+      content: [
+        { type: 'text', text: 'Der gespeicherte Ankerzug-Plan konnte nicht geladen werden.' },
+      ],
+    });
+    expect(readSnapshot).toHaveBeenCalledOnce();
   });
 });

@@ -1,10 +1,12 @@
 import { createMcpHandler, McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import type { Snapshot } from '../models';
 import {
   domainDiscoveryHint,
   domainInstructions,
   registerDomainResources,
 } from './mcp-domain-resources';
+import { registerPlanningTools } from './mcp-planning-tools';
 
 export type McpAccessMode = 'read' | 'readWrite';
 
@@ -21,6 +23,11 @@ export interface McpResponse {
   body: string;
 }
 
+export interface McpReaders {
+  readAppVersion: () => Promise<string>;
+  readSnapshot: () => Promise<Snapshot>;
+}
+
 export async function runMcpTool(
   mode: McpAccessMode,
   access: 'read' | 'write',
@@ -35,7 +42,7 @@ export async function runMcpTool(
   return run();
 }
 
-function createServer(mode: McpAccessMode, readAppVersion: () => Promise<string>): McpServer {
+function createServer(mode: McpAccessMode, readers: McpReaders): McpServer {
   const server = new McpServer(
     { name: 'ankerzug-mcp-poc', version: '1.0.0' },
     { instructions: domainInstructions },
@@ -52,18 +59,16 @@ function createServer(mode: McpAccessMode, readAppVersion: () => Promise<string>
     () =>
       runMcpTool(mode, 'read', async () => ({
         content: [],
-        structuredContent: { version: await readAppVersion() },
+        structuredContent: { version: await readers.readAppVersion() },
       })),
   );
+  registerPlanningTools(server, readers.readSnapshot, (run) => runMcpTool(mode, 'read', run));
   return server;
 }
 
-export async function dispatchMcp(
-  request: McpRequest,
-  readAppVersion: () => Promise<string>,
-): Promise<McpResponse> {
+export async function dispatchMcp(request: McpRequest, readers: McpReaders): Promise<McpResponse> {
   // Rust authenticates the caller and selects the access mode for each request.
-  const transport = createMcpHandler(() => createServer(request.mode, readAppVersion));
+  const transport = createMcpHandler(() => createServer(request.mode, readers));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4_000);
   try {
