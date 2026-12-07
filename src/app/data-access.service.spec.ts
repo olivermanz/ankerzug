@@ -38,6 +38,14 @@ describe('typed IPC commands', () => {
     });
   });
 
+  it('loads and saves the goals preference through typed commands', async () => {
+    mocks.invoke.mockResolvedValueOnce(true);
+    await expect(access().loadUseGoals()).resolves.toBe(true);
+    expect(mocks.invoke).toHaveBeenLastCalledWith('load_use_goals', undefined);
+    await access().saveUseGoals(false);
+    expect(mocks.invoke).toHaveBeenLastCalledWith('save_use_goals', { useGoals: false });
+  });
+
   it('uses scoped native game dialogs and the game export contract', async () => {
     const dataAccess = access();
     mocks.invoke.mockResolvedValueOnce(null);

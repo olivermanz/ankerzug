@@ -17,8 +17,6 @@ import {
   IndividualTrainingPlan,
   IndividualTrainingTask,
   MacroCycle,
-  SELECTABLE_SESSION_TYPES,
-  SESSION_TYPE_LABELS,
 } from '../models';
 import {
   defaultIndividualTrainingPdfOptions,
@@ -81,8 +79,12 @@ export class IndividualTrainingComponent implements OnChanges {
     IndividualTrainingTask['status']
   >;
   readonly statusLabels = INDIVIDUAL_TRAINING_STATUS_LABELS;
-  readonly sessionTypes = SELECTABLE_SESSION_TYPES;
-  readonly sessionTypeLabels = SESSION_TYPE_LABELS;
+  get sessionTypes() {
+    return this.planner.sessionTypes();
+  }
+  get sessionTypeLabels() {
+    return this.planner.sessionTypeLabels();
+  }
   readonly taskDurationWeeks = [1, 2, 4] as const;
   readonly profileTextOptions = { updateOn: 'blur' } as const;
 

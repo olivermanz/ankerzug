@@ -288,7 +288,7 @@ describe('generation and section 32 acceptance', () => {
     applyTemplate([session], template, 'append');
     expect(session.contents.map((b) => b.startOffsetMinutes)).toEqual([0, 30, 45]);
     expect(validateWorkspace({ cycles: [c], templates: [template] })).toEqual([]);
-    expect(contentWarnings(session)).toEqual([]);
+    expect(contentWarnings(session.contents)).toEqual([]);
     sequenceContents(template.contents);
     expect(template.contents.map((b) => b.startOffsetMinutes)).toEqual([0, 15]);
   });
@@ -304,12 +304,10 @@ describe('generation and section 32 acceptance', () => {
     applyTemplate([s], t, 'append');
     expect(s.contents[1].startOffsetMinutes).toBe(30);
     expect(s.plannedDuration).toBe(120);
-    expect(
-      contentWarnings({
-        plannedDuration: 30,
-        contents: [newContent(10, 30, 'A'), newContent(20, 20, 'B')],
-      }),
-    ).toHaveLength(4);
+    expect(contentWarnings([newContent(10, 30, 'A'), newContent(20, 20, 'B')])).toEqual([
+      'A: ungeplante Lücke.',
+      'B: zeitliche Überschneidung.',
+    ]);
   });
   it.each(['replace', 'empty', 'append'] as const)(
     'preserves the session load profile and copies block notes in %s mode',

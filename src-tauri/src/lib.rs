@@ -1,4 +1,5 @@
 mod backup;
+mod content_categories;
 #[cfg(feature = "exploration")]
 mod exploration;
 mod games;
@@ -9,6 +10,7 @@ mod mcp;
 mod models;
 mod pdf_export;
 mod plan_exchange;
+mod session_types;
 mod storage;
 use models::{SaveInput, Snapshot};
 use std::sync::Mutex;
@@ -27,6 +29,14 @@ fn lock(state: &Backend) -> Result<std::sync::MutexGuard<'_, Store>> {
 #[tauri::command]
 fn load_workspace(state: State<Backend>) -> Result<Snapshot> {
     lock(&state)?.load()
+}
+#[tauri::command]
+fn load_use_goals(state: State<Backend>) -> Result<bool> {
+    lock(&state)?.load_use_goals()
+}
+#[tauri::command]
+fn save_use_goals(use_goals: bool, state: State<Backend>) -> Result<()> {
+    lock(&state)?.save_use_goals(use_goals)
 }
 #[tauri::command]
 fn load_welcome_modal_version(state: State<Backend>) -> Result<Option<u32>> {
@@ -232,6 +242,8 @@ pub fn run() {
             games::read_game_package,
             games::pick_game_pdfs,
             load_workspace,
+            load_use_goals,
+            save_use_goals,
             load_welcome_modal_version,
             acknowledge_welcome_modal,
             save_workspace,

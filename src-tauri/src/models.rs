@@ -334,7 +334,10 @@ pub struct Workspace {
     pub games: Vec<Game>,
     pub cycles: Vec<MacroCycle>,
     pub templates: Vec<Template>,
-    #[serde(default = "default_session_type_colors")]
+    #[serde(
+        default = "default_session_type_colors",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub session_type_colors: BTreeMap<SessionType, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planning_template: Option<PlanningConfiguration>,
@@ -356,6 +359,7 @@ impl Default for Workspace {
 pub struct Snapshot {
     pub revision: u64,
     pub workspace: Workspace,
+    pub session_types: Vec<crate::session_types::SessionTypeDefinition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -392,50 +396,31 @@ pub enum Area {
     DIAGNOSTIK,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-pub enum SessionType {
-    #[serde(rename = "BAT")]
-    Bat,
-    #[serde(rename = "ET")]
-    Et,
-    #[serde(rename = "LK")]
-    Lk,
-    #[serde(rename = "BAT-WE")]
-    BatWe,
-    #[serde(rename = "ZPT")]
-    Zpt,
-    #[serde(rename = "KNT")]
-    Knt,
-    #[serde(rename = "KT")]
-    Kt,
-    #[serde(rename = "AT")]
-    At,
-    #[serde(rename = "MT")]
-    Mt,
-    #[serde(rename = "M-T")]
-    MaterialTraining,
-    #[serde(rename = "GT")]
-    Gt,
-    #[serde(rename = "KAT")]
-    Kat,
+#[serde(try_from = "String")]
+pub struct SessionType(String);
+
+impl SessionType {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
+
+impl TryFrom<String> for SessionType {
+    type Error = &'static str;
+
+    fn try_from(code: String) -> Result<Self, Self::Error> {
+        if crate::session_types::session_seed().any(|entry| entry.code == code) {
+            Ok(Self(code))
+        } else {
+            Err("unbekannter Trainingstyp")
+        }
+    }
+}
+
 pub fn default_session_type_colors() -> BTreeMap<SessionType, String> {
-    [
-        (SessionType::Bat, "#155fa0"),
-        (SessionType::Et, "#2f80c3"),
-        (SessionType::Lk, "#c62828"),
-        (SessionType::BatWe, "#5c6bc0"),
-        (SessionType::Zpt, "#d04a76"),
-        (SessionType::Knt, "#d98928"),
-        (SessionType::Kt, "#4f9c55"),
-        (SessionType::At, "#6aa84f"),
-        (SessionType::Mt, "#7b61a8"),
-        (SessionType::MaterialTraining, "#777d84"),
-        (SessionType::Gt, "#7cb9e8"),
-        (SessionType::Kat, "#c65b32"),
-    ]
-    .into_iter()
-    .map(|(kind, color)| (kind, color.into()))
-    .collect()
+    crate::session_types::session_seed()
+        .map(|entry| (SessionType(entry.code.clone()), entry.color.clone()))
+        .collect()
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(clippy::upper_case_acronyms)]
