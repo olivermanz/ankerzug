@@ -42,7 +42,7 @@ describe('MVP UI acceptance', () => {
     const labels = [
       ...(fixture.nativeElement.querySelectorAll('label') as NodeListOf<HTMLLabelElement>),
     ].filter((l) => !l.closest('[inert]') && l.firstChild?.textContent?.trim() === label);
-    const input = labels[index]?.querySelector('input,textarea,select') as HTMLInputElement;
+    const input = labels[index]?.control as HTMLInputElement;
     expect(input, `Input ${label}`).toBeTruthy();
     input.value =
       input.tagName === 'SELECT'
@@ -1102,7 +1102,7 @@ describe('MVP UI acceptance', () => {
     const endLabel = [
       ...(fixture.nativeElement.querySelectorAll('label') as NodeListOf<HTMLLabelElement>),
     ].find((l) => l.firstChild?.textContent?.trim() === 'Bis');
-    expect(endLabel?.querySelector('input')?.value).toBe('04.10.2026');
+    expect((endLabel?.control as HTMLInputElement | undefined)?.value).toBe('04.10.2026');
     await click('Danach einfügen');
     await click('Timeline-Vorschau erstellen');
     await click('Timeline übernehmen');
