@@ -36,6 +36,7 @@ function assertSupportedGlyphs(
   cycle: MacroCycle,
   session: Session,
   games: Game[],
+  useGoals: boolean,
 ): void {
   const glyph = doc.getFont().metadata.characterToGlyph as (code: number) => number;
   const values = [
@@ -45,7 +46,7 @@ function assertSupportedGlyphs(
     cycle.mesocycles.find((phase) => phase.id === session.mesoCycleId)?.name || '',
     ...session.contents.flatMap((block) => [
       block.category,
-      block.goals,
+      ...(useGoals ? [block.goals] : []),
       block.content,
       block.material,
       block.notes,
@@ -60,14 +61,19 @@ function assertSupportedGlyphs(
         );
 }
 
-export function createSessionPdf(cycle: MacroCycle, session: Session, games: Game[] = []): jsPDF {
+export function createSessionPdf(
+  cycle: MacroCycle,
+  session: Session,
+  games: Game[] = [],
+  useGoals = true,
+): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   doc.addFileToVFS('NotoSans-Regular.ttf', NOTO_SANS);
   doc.addFont('NotoSans-Regular.ttf', 'NotoSans', 'normal');
   doc.setFont('NotoSans');
   doc.setProperties({ title: session.name || 'Trainingseinheit', author: 'Ankerzug' });
-  assertSupportedGlyphs(doc, cycle, session, games);
-  renderSessionPdf(doc, cycle, session, games);
+  assertSupportedGlyphs(doc, cycle, session, games, useGoals);
+  renderSessionPdf(doc, cycle, session, games, useGoals);
   return doc;
 }
 
@@ -76,14 +82,15 @@ export function createSessionLandscapePdf(
   cycle: MacroCycle,
   session: Session,
   games: Game[] = [],
+  useGoals = true,
 ): jsPDF {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
   doc.addFileToVFS('NotoSans-Regular.ttf', NOTO_SANS);
   doc.addFont('NotoSans-Regular.ttf', 'NotoSans', 'normal');
   doc.setFont('NotoSans');
   doc.setProperties({ title: session.name || 'Trainingseinheit', author: 'Ankerzug' });
-  assertSupportedGlyphs(doc, cycle, session, games);
-  renderSessionLandscapePdf(doc, cycle, session, games);
+  assertSupportedGlyphs(doc, cycle, session, games, useGoals);
+  renderSessionLandscapePdf(doc, cycle, session, games, useGoals);
   return doc;
 }
 
@@ -92,6 +99,7 @@ export function renderSessionLandscapePdf(
   cycle: MacroCycle,
   session: Session,
   games: Game[] = [],
+  useGoals = true,
 ): void {
   const margin = 12;
   const right = 285;
@@ -100,11 +108,17 @@ export function renderSessionLandscapePdf(
   const line = 3.6;
   const green = [38, 76, 61] as const;
   const ink = [42, 49, 46] as const;
-  const columns = [26, 23, 46, 98, 45, 35] as const;
-  const headings = ['PHASE', 'ZEIT', 'ZIEL', 'INHALT', 'MATERIAL /\nGERÄTE', 'ANMERKUNGEN'];
+  const columns = [
+    { key: 'phase', heading: 'PHASE', width: 26 },
+    { key: 'time', heading: 'ZEIT', width: 23 },
+    ...(useGoals ? [{ key: 'goals', heading: 'ZIEL', width: 46 } as const] : []),
+    { key: 'content', heading: 'INHALT', width: useGoals ? 98 : 144 },
+    { key: 'material', heading: 'MATERIAL /\nGERÄTE', width: 45 },
+    { key: 'notes', heading: 'ANMERKUNGEN', width: 35 },
+  ] as const;
   let y = top;
   const x = columns.reduce<number[]>(
-    (values, width) => [...values, values.at(-1)! + width],
+    (values, { width }) => [...values, values.at(-1)! + width],
     [margin],
   );
   const wrap = (value: string, width: number): string[] => {
@@ -145,8 +159,8 @@ export function renderSessionLandscapePdf(
     doc.setDrawColor(90);
     doc.setTextColor(...ink);
     doc.setFontSize(7);
-    for (const [index, heading] of headings.entries()) {
-      doc.rect(x[index], y, columns[index], 10);
+    for (const [index, { heading, width }] of columns.entries()) {
+      doc.rect(x[index], y, width, 10);
       for (const [lineIndex, value] of heading.split('\n').entries())
         doc.text(value, x[index] + 1.5, y + 4 + lineIndex * 3);
     }
@@ -162,21 +176,21 @@ export function renderSessionLandscapePdf(
   let attachmentNumber = 0;
   for (const block of session.contents) {
     const end = elapsed + block.durationMinutes;
-    const values = [
-      block.category || '–',
-      `${clock(session.startTime, elapsed)}-${clock(session.startTime, end)}\n${block.durationMinutes} (${end}) min`,
-      block.goals,
-      [
+    const values = {
+      phase: block.category || '–',
+      time: `${clock(session.startTime, elapsed)}-${clock(session.startTime, end)}\n${block.durationMinutes} (${end}) min`,
+      goals: block.goals,
+      content: [
         gameName(block, games) ? `Spiel: ${gameName(block, games)}` : '',
         block.content,
         block.attachment ? `siehe Anlage ${++attachmentNumber}` : '',
       ]
         .filter(Boolean)
         .join('\n\n'),
-      block.material,
-      block.notes,
-    ];
-    const cells = values.map((value, index) => wrap(value, columns[index]));
+      material: block.material,
+      notes: block.notes,
+    };
+    const cells = columns.map(({ key, width }) => wrap(values[key], width));
     const timeCellHeight = 4 + cells[1].length * line;
     let position = 0;
     while (position < Math.max(...cells.map((cell) => cell.length))) {
@@ -189,7 +203,7 @@ export function renderSessionLandscapePdf(
       );
       const height = Math.max(10, count * line + 4);
       for (const [index, cell] of cells.entries())
-        drawCell(x[index], y, columns[index], height, cell.slice(position, position + count));
+        drawCell(x[index], y, columns[index].width, height, cell.slice(position, position + count));
       y += height;
       position += count;
       if (position < Math.max(...cells.map((cell) => cell.length))) nextPage();
@@ -198,13 +212,13 @@ export function renderSessionLandscapePdf(
   }
   if (!session.contents.length) {
     const height = 12;
-    for (const [index, width] of columns.entries())
+    for (const [index, { key, width }] of columns.entries())
       drawCell(
         x[index],
         y,
         width,
         height,
-        index === 3 ? ['Noch keine Trainingsinhalte geplant.'] : ['–'],
+        key === 'content' ? ['Noch keine Trainingsinhalte geplant.'] : ['–'],
       );
   }
   const pages = doc.getNumberOfPages();
@@ -227,6 +241,7 @@ export function renderSessionPdf(
   cycle: MacroCycle,
   session: Session,
   games: Game[] = [],
+  useGoals = true,
 ): void {
   const green = [38, 76, 61] as const;
   const ink = [42, 49, 46] as const;
@@ -336,7 +351,7 @@ export function renderSessionPdf(
     const titleLines = wrap(title, 133, 11);
     const body = [
       gameName(block, games) ? `Spiel: ${gameName(block, games)}` : '',
-      block.goals.trim() ? `Ziele: ${block.goals}` : '',
+      useGoals && block.goals.trim() ? `Ziele: ${block.goals}` : '',
       block.content,
       block.material.trim() ? `Material: ${block.material}` : '',
       block.notes.trim() ? `Anmerkungen: ${block.notes}` : '',

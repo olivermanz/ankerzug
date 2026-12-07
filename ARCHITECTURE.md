@@ -833,10 +833,13 @@ or additional native permission is required.
 Settings opens on **Allgemein**, which stores **Ziele verwenden** through the typed
 `load_use_goals() -> boolean` and `save_use_goals({ useGoals })` commands. SQLite
 schema v9 adds the private singleton `general_preferences` table in one
-transaction. The setting is enabled when the row is absent. Checkbox changes
-save immediately and persist across application restarts. The setting has no
-consumers in the training workflows and is outside workspace revisions, backups,
-restore and recovery.
+transaction. The setting is enabled when the row is absent. The application loads
+it on startup. Checkbox changes save immediately and persist across restarts.
+Free-text goals appear in the session and template content editors and in both
+session PDF layouts when enabled. The landscape layout assigns the goal column's
+width to the content column while goals are hidden. Goals are hidden until the
+setting loads successfully. Template application copies stored goal text in either
+setting state. The setting is outside workspace revisions, backups, restore and recovery.
 
 ## External help
 
