@@ -53,15 +53,11 @@ describe('Individualtraining UI', () => {
     await render();
   };
   const field = (label: string) => {
-    const result = Array.from(root.querySelectorAll('label'))
-      .find(
-        (candidate) =>
-          candidate.firstChild?.textContent?.trim() === label &&
-          !candidate.closest('[inert],dialog:not([open])'),
-      )
-      ?.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-        'input,textarea,select',
-      );
+    const result = Array.from(root.querySelectorAll('label')).find(
+      (candidate) =>
+        candidate.firstChild?.textContent?.trim() === label &&
+        !candidate.closest('[inert],dialog:not([open])'),
+    )?.control as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | undefined;
     expect(result, `field: ${label}`).toBeDefined();
     return result!;
   };

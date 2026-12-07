@@ -312,15 +312,38 @@ p {
   background: rgb(0 0 0 / 40%);
 }
 .manual-session-dialog fieldset {
+  display: block;
   margin: 0;
   padding: 0;
   border: 0;
 }
-.manual-session-dialog fieldset label {
+.manual-session-dialog .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.manual-session-dialog .form-grid > label {
   align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+.manual-session-dialog app-date-field {
+  --date-calendar-position: static;
+}
+.manual-session-dialog input,
+.manual-session-dialog select {
+  height: 38px;
+}
+.manual-session-dialog select {
+  max-width: 15rem;
+  padding-block: 0;
 }
 .manual-session-dialog .actions {
   margin-top: 16px;
+}
+@media (max-width: 480px) {
+  .manual-session-dialog .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .form-grid {
   display: grid;
