@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { IndividualTrainingPlan, IndividualTrainingTask } from '../models';
 import { individualTrainingTaskError, newCycle } from '../planning';
 import {
+  individualTrainingContent,
   individualTrainingProfileError,
   individualTrainingSummary,
   nextIndividualTrainingCycle,
@@ -30,6 +31,29 @@ const plan = (
 ): IndividualTrainingPlan => ({ id, name, ageClass: 'schuetze', bowClass: 'Recurve', tasks });
 
 describe('Individualtraining domain', () => {
+  it('formats the first open or started task per archer in alphabetical order', () => {
+    const cycle = newCycle();
+    cycle.individualPlans = [
+      plan('zoe', 'Zoe', [
+        task('Griff', { startDate: '2026-06-01', description: 'Locker halten.' }),
+        task('Stand', { startDate: '2026-05-01', status: 'started' }),
+      ]),
+      plan('bernd', 'Bernd', [task('Fertig', { status: 'completed' })]),
+      plan('aenne', 'Änne', [
+        task('Fertig', { status: 'completed' }),
+        task('Anker', { status: 'started', description: 'Ruhig ankern.\nDann lösen.' }),
+        task('Auszug'),
+      ]),
+      plan('kai', 'Kai', []),
+    ];
+
+    expect(individualTrainingContent(cycle)).toBe(
+      'Änne\nAnker\nRuhig ankern.\nDann lösen.\n\nZoe\nGriff\nLocker halten.',
+    );
+    expect(cycle.individualPlans.map(({ name }) => name)).toEqual(['Zoe', 'Bernd', 'Änne', 'Kai']);
+    expect(individualTrainingContent(newCycle())).toBe('');
+  });
+
   it('validates age class, exact trimmed name uniqueness, and Unicode bow class length', () => {
     const existing = plan('archer-1', 'Käthe Mann', []);
     const candidate = plan('archer-2', ' Käthe Mann ', []);

@@ -6,8 +6,10 @@ import { TemplatesComponent } from './templates/templates.component';
 import { ExportsComponent } from './exports/exports.component';
 import { InfoComponent } from './info/info.component';
 import { IndividualTrainingComponent } from './individual-training/individual-training.component';
+import { individualTrainingContent } from './individual-training/individual-training';
 import { McpSettingsComponent } from './mcp/mcp-settings.component';
 import { McpService } from './mcp/mcp.service';
+import { DataAccessService } from './data-access.service';
 import {
   Component,
   ElementRef,
@@ -21,12 +23,8 @@ import {
 import { FormsModule } from '@angular/forms';
 import { DateFieldComponent } from './shared/date-field.component';
 import {
-  CATEGORIES,
-  contentTypeLabel,
   OTHER_CONTENT_TYPE,
   MESOCYCLE_COLORS,
-  SELECTABLE_SESSION_TYPES,
-  SESSION_TYPE_LABELS,
   mainCompetition,
   SpecialPeriod,
   Content,
@@ -101,7 +99,53 @@ export class AppComponent implements OnInit {
   readonly gameForms = gameForms;
   readonly planner = inject(PlannerService);
   private readonly mcp = inject(McpService);
-  readonly settingsSection = signal<'planning' | 'mcp'>('planning');
+  private readonly dataAccess = inject(DataAccessService);
+  readonly settingsSection = signal<'general' | 'mesocycles' | 'training-types' | 'mcp'>('general');
+  protected readonly useGoals = signal<boolean | null>(null);
+  protected readonly useGoalsBusy = signal(false);
+  protected readonly useGoalsError = signal('');
+
+  protected openSettings(): void {
+    this.settingsSection.set('general');
+    this.tab.set('planning-template');
+    this.selectedSession.set(null);
+    void this.loadUseGoals();
+  }
+
+  protected async loadUseGoals(): Promise<void> {
+    if (this.useGoals() !== null || this.useGoalsBusy()) return;
+    this.useGoalsBusy.set(true);
+    this.useGoalsError.set('');
+    try {
+      this.useGoals.set(await this.dataAccess.loadUseGoals());
+    } catch (error) {
+      this.useGoalsError.set(
+        (error as Error).message || 'Die Einstellung konnte nicht geladen werden.',
+      );
+    } finally {
+      this.useGoalsBusy.set(false);
+    }
+  }
+
+  protected async saveUseGoals(checkbox: HTMLInputElement): Promise<void> {
+    const previous = this.useGoals();
+    if (previous === null || this.useGoalsBusy()) return;
+    const useGoals = checkbox.checked;
+    this.useGoalsBusy.set(true);
+    this.useGoalsError.set('');
+    try {
+      await this.dataAccess.saveUseGoals(useGoals);
+      this.useGoals.set(useGoals);
+    } catch (error) {
+      checkbox.checked = previous;
+      this.useGoalsError.set(
+        (error as Error).message || 'Die Einstellung konnte nicht gespeichert werden.',
+      );
+    } finally {
+      this.useGoalsBusy.set(false);
+    }
+  }
+
   readonly appVersion = signal('In der Browser-Vorschau nicht verfügbar');
   readonly exportingPdf = signal(false);
   readonly creatingBackup = signal(false);
@@ -144,9 +188,15 @@ export class AppComponent implements OnInit {
   }
   readonly policies = Object.entries(POLICIES);
   readonly periodTypes = Object.entries(PERIOD_TYPES);
-  readonly categories = CATEGORIES;
-  readonly contentTypeLabel = contentTypeLabel;
-  readonly contentComposition = contentComposition;
+  get categories() {
+    return this.planner.contentCategories();
+  }
+  contentTypeLabel(category: string): string {
+    return this.planner.contentTypeLabel(category);
+  }
+  contentComposition(contents: readonly Content[]) {
+    return contentComposition(contents, this.sessionTypes);
+  }
   readonly highlightedContentType = signal<ContentCompositionType | null>(null);
   contentTypeColor(type: ContentCompositionType): string {
     return type === OTHER_CONTENT_TYPE
@@ -154,8 +204,12 @@ export class AppComponent implements OnInit {
       : this.planner.workspace().sessionTypeColors![type];
   }
   readonly detailedWarnings = detailedWarnings;
-  readonly sessionTypeLabels = SESSION_TYPE_LABELS;
-  readonly mesocycleCompositions = mesocycleCompositions;
+  get sessionTypeLabels() {
+    return this.planner.sessionTypeLabels();
+  }
+  mesocycleCompositions(cycle: MacroCycle) {
+    return mesocycleCompositions(cycle, this.sessionTypes);
+  }
   readonly highlightedSessionType = signal<SessionType | null>(null);
   configureReduction(c: MacroCycle, p: SpecialPeriod, enabled: boolean): void {
     p.retainedSlotIds = enabled ? c.slots.map((s) => s.id) : null;
@@ -173,7 +227,9 @@ export class AppComponent implements OnInit {
     mainCompetition(c).date = value;
     this.targetDateChanged(c, previous);
   }
-  readonly sessionTypes = SELECTABLE_SESSION_TYPES;
+  get sessionTypes() {
+    return this.planner.sessionTypes();
+  }
   readonly mainCompetition = mainCompetition;
   readonly previousSession = previousSession;
   contentPreview = signal<ContentPreview | null>(null);
@@ -684,6 +740,16 @@ export class AppComponent implements OnInit {
   contentChanged(s: Session): void {
     this.planner.sessionChanged(s, true);
     this.preview.set(null);
+  }
+  appendIndividualTraining(cycle: MacroCycle, session: Session, block: Content): void {
+    const text = individualTrainingContent(cycle);
+    if (!text) {
+      this.message.set('Für diesen Makrozyklus gibt es keine offenen oder begonnenen Aufgaben.');
+      return;
+    }
+    block.content = [block.content, text].filter(Boolean).join('\n\n');
+    this.contentChanged(session);
+    this.message.set('');
   }
   addContent(s: Session): void {
     this.planner.addContent(s);

@@ -1,4 +1,4 @@
-use crate::{individual_training, models::*};
+use crate::{content_categories, individual_training, models::*, session_types};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{
@@ -83,6 +83,7 @@ fn from_document(
             .ok_or_else(|| stored("Ungültige gespeicherte Revision."))
             .map_err(|_| stored("Ungültige gespeicherte Revision."))?,
         workspace,
+        session_types: Vec::new(),
     })
 }
 /// Upgrades the former fixed VP1/VP2/WP/UWV/UEP records before strict serde validation.
@@ -110,15 +111,6 @@ pub(crate) fn normalize_workspace_value(value: &mut serde_json::Value) {
                 game.insert("team".into(), true.into());
             }
         }
-    }
-    if value.get("cycles").is_some()
-        && let Some(workspace) = value.as_object_mut()
-        && !workspace.contains_key("sessionTypeColors")
-    {
-        workspace.insert(
-            "sessionTypeColors".into(),
-            serde_json::to_value(default_session_type_colors()).unwrap(),
-        );
     }
     normalize_training_types(value);
     if let Some(cycles) = value
@@ -286,20 +278,12 @@ fn normalize_training_types(value: &mut serde_json::Value) {
             return;
         };
         for block in blocks {
-            let canonical = match block.get("category").and_then(serde_json::Value::as_str) {
-                Some("Regeneration") => "Pause",
-                Some("Koordination") => "KT",
-                Some("Mentaltraining") => "MT",
-                Some("Material / Tuning") => "M-T",
-                Some("Technik") => "ET",
-                Some("Volumentraining") => "KNT",
-                Some("Kraft / spezifische Kraft") => "KAT",
-                Some("Scoring") => "LK",
-                Some("Wettkampfsimulation" | "Matchplay / Duelle") => "BAT-WE",
-                Some("Blank Bale / Scheibe ohne Wertung") => "BAT",
-                _ => continue,
-            };
-            block["category"] = canonical.into();
+            if let Some(code) = block.get("category").and_then(serde_json::Value::as_str) {
+                let canonical = content_categories::canonical_code(code);
+                if canonical != code {
+                    block["category"] = canonical.into();
+                }
+            }
         }
     }
 
@@ -366,17 +350,9 @@ fn to_payload(workspace: &Workspace) -> Result<String> {
 }
 
 fn to_live_payload(workspace: &mut Workspace) -> Result<String> {
-    let payload = to_payload(workspace)?;
-    if workspace
-        .cycles
-        .iter()
-        .all(|cycle| cycle.individual_plans.is_empty())
-    {
-        return Ok(payload);
-    }
-    // Apply the workspace size limit to the complete document. Keep task titles
-    // alongside the workspace payload so existing v8 tables need no migration.
-    drop(payload);
+    // Apply the workspace size limit before detaching the palette and individual plans.
+    to_payload(workspace)?;
+    let colors = std::mem::take(&mut workspace.session_type_colors);
     let plans: Vec<_> = workspace
         .cycles
         .iter_mut()
@@ -401,23 +377,48 @@ fn to_live_payload(workspace: &mut Workspace) -> Result<String> {
             .collect(),
     })
     .map_err(|error| invalid(&error.to_string()));
+    workspace.session_type_colors = colors;
     for (cycle, plans) in workspace.cycles.iter_mut().zip(plans) {
         cycle.individual_plans = plans;
     }
     payload
 }
+pub(crate) fn content_blocks_with_owner(
+    workspace: &Workspace,
+) -> impl Iterator<Item = (&'static str, &str, &Content)> {
+    workspace
+        .templates
+        .iter()
+        .flat_map(|template| {
+            template
+                .contents
+                .iter()
+                .map(|block| ("template", template.id.as_str(), block))
+        })
+        .chain(
+            workspace
+                .cycles
+                .iter()
+                .flat_map(|cycle| &cycle.sessions)
+                .flat_map(|session| {
+                    let id = session.id.as_str();
+                    session
+                        .contents
+                        .iter()
+                        .map(move |block| ("session", id, block))
+                        .chain(
+                            session
+                                .generation_baseline
+                                .iter()
+                                .flat_map(|baseline| &baseline.contents)
+                                .map(move |block| ("baseline", id, block)),
+                        )
+                }),
+        )
+}
+
 fn content_blocks(workspace: &Workspace) -> impl Iterator<Item = &Content> {
-    workspace.templates.iter().flat_map(|t| &t.contents).chain(
-        workspace
-            .cycles
-            .iter()
-            .flat_map(|c| &c.sessions)
-            .flat_map(|s| {
-                s.contents
-                    .iter()
-                    .chain(s.generation_baseline.iter().flat_map(|b| &b.contents))
-            }),
-    )
+    content_blocks_with_owner(workspace).map(|(_, _, block)| block)
 }
 
 pub(crate) fn validate_portable_content_attachments(workspace: &Workspace) -> Result<()> {
@@ -590,17 +591,6 @@ fn validate_individual_training<'a>(
 fn scale(value: Option<u32>) -> bool {
     value.is_none_or(|v| (1..=5).contains(&v))
 }
-fn valid_session_type_colors(colors: &std::collections::BTreeMap<SessionType, String>) -> bool {
-    colors.len() == 12
-        && default_session_type_colors()
-            .keys()
-            .all(|kind| colors.contains_key(kind))
-        && colors.values().all(|value| {
-            value.len() == 7
-                && value.starts_with('#')
-                && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
-        })
-}
 fn contents<'a>(blocks: &'a [Content], ids: &mut HashSet<&'a str>) -> Result<()> {
     for block in blocks {
         identifier(&block.id, ids)?;
@@ -627,7 +617,7 @@ fn contents<'a>(blocks: &'a [Content], ids: &mut HashSet<&'a str>) -> Result<()>
 /// Structural validation only: interval placement, training warnings and calculations live in Angular.
 pub fn validate(workspace: &Workspace) -> Result<()> {
     require(
-        valid_session_type_colors(&workspace.session_type_colors),
+        session_types::valid_colors(&workspace.session_type_colors),
         "Ungültige Farben der Einheitentypen.",
     )?;
     let mut ids = HashSet::new();
@@ -943,17 +933,22 @@ fn document(connection: &Connection) -> Result<Option<StoredDocument>> {
 }
 fn load_snapshot(connection: &Connection) -> Result<Snapshot> {
     let plans = individual_training::load(connection)?;
-    match document(connection)? {
-        Some(document) => from_document(document, Some(plans)),
+    let mut snapshot = match document(connection)? {
+        Some(document) => from_document(document, Some(plans))?,
         None => {
             let mut workspace = Workspace::default();
             individual_training::attach(&mut workspace, plans)?;
-            Ok(Snapshot {
+            Snapshot {
                 revision: 0,
                 workspace,
-            })
+                session_types: Vec::new(),
+            }
         }
-    }
+    };
+    snapshot.session_types = session_types::load(connection)?;
+    snapshot.workspace.session_type_colors = session_types::colors(&snapshot.session_types)?;
+    content_categories::verify(connection, &snapshot.workspace, &snapshot.session_types)?;
+    Ok(snapshot)
 }
 pub(crate) fn has_inline_attachments(workspace: &Workspace) -> bool {
     workspace
@@ -983,6 +978,8 @@ pub(crate) fn attachment_index(workspace: &Workspace) -> HashMap<&str, (&str, bo
         .collect()
 }
 
+const SQLITE_SCHEMA_VERSION: u32 = 11;
+
 pub struct Store {
     connection: Connection,
 }
@@ -995,7 +992,7 @@ impl Store {
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         connection.pragma_update(None, "foreign_keys", true)?;
         let mut version: u32 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 8 {
+        if version > SQLITE_SCHEMA_VERSION {
             return Err(stored(
                 "Die Datenbank stammt aus einer neueren Ankerzug-Version.",
             ));
@@ -1210,12 +1207,79 @@ impl Store {
             }
             transaction.commit()?;
         }
-        if version != 8 {
+        if version == 8 {
+            let transaction =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            version = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if version == 8 {
+                transaction.execute_batch(
+                    "CREATE TABLE general_preferences (
+                        id INTEGER PRIMARY KEY CHECK(id=1),
+                        use_goals INTEGER NOT NULL CHECK(typeof(use_goals)='integer' AND use_goals IN (0, 1))
+                     );
+                     PRAGMA user_version=9;",
+                )?;
+                version = 9;
+            }
+            transaction.commit()?;
+        }
+        if (9..=SQLITE_SCHEMA_VERSION).contains(&version) {
+            let transaction =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            version = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if version == 9 {
+                session_types::migrate_v10(&transaction)?;
+                version = 10;
+            }
+            if version == 10 {
+                session_types::migrate_v11(&transaction)?;
+                content_categories::create_table(&transaction)?;
+                if let Some(document) = document(&transaction)? {
+                    let plans = individual_training::load(&transaction)?;
+                    let snapshot = from_document(document, Some(plans))?;
+                    let catalog = session_types::load(&transaction)?;
+                    content_categories::replace_changed(
+                        &transaction,
+                        &snapshot.workspace,
+                        &catalog,
+                    )?;
+                }
+                transaction.pragma_update(None, "user_version", SQLITE_SCHEMA_VERSION)?;
+                version = SQLITE_SCHEMA_VERSION;
+            } else if version == SQLITE_SCHEMA_VERSION {
+                session_types::seed_if_empty(&transaction)?;
+            }
+            transaction.commit()?;
+        }
+        if version != SQLITE_SCHEMA_VERSION {
             return Err(stored(
                 "Diese Entwicklungsversion unterstützt nur eine neu angelegte Datenbank. Bitte Backup wiederherstellen.",
             ));
         }
         Ok(Self { connection })
+    }
+    pub fn load_use_goals(&self) -> Result<bool> {
+        let value = self
+            .connection
+            .query_row(
+                "SELECT use_goals FROM general_preferences WHERE id=1",
+                [],
+                |row| row.get::<_, rusqlite::types::Value>(0),
+            )
+            .optional()?;
+        match value {
+            None | Some(rusqlite::types::Value::Integer(1)) => Ok(true),
+            Some(rusqlite::types::Value::Integer(0)) => Ok(false),
+            _ => Err(stored("Ungültige gespeicherte Einstellung für Ziele.")),
+        }
+    }
+    pub fn save_use_goals(&mut self, use_goals: bool) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO general_preferences (id, use_goals) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET use_goals=excluded.use_goals",
+            [use_goals],
+        )?;
+        Ok(())
     }
     pub fn load_welcome_modal_version(&self) -> Result<Option<u32>> {
         read_welcome_modal_version(&self.connection)
@@ -1310,10 +1374,18 @@ impl Store {
         let previous_plans = individual_training::load(&transaction)?;
         if recovery && let Some(previous) = previous {
             let old_revision = previous.revision;
+            let colors = session_types::colors(&session_types::load(&transaction)?)?;
             let old_payload = if previous_plans.is_empty() {
-                previous.payload
+                // Keep the original payload recoverable even if restoring over a damaged document.
+                let colors = serde_json::to_string(&colors).map_err(|e| stored(&e.to_string()))?;
+                transaction.query_row(
+                    "SELECT json_set(?1, '$.sessionTypeColors', json(?2))",
+                    params![previous.payload, colors],
+                    |row| row.get::<_, String>(0),
+                )?
             } else {
-                let snapshot = from_document(previous, Some(previous_plans.clone()))?;
+                let mut snapshot = from_document(previous, Some(previous_plans.clone()))?;
+                snapshot.workspace.session_type_colors = colors;
                 to_payload(&snapshot.workspace)?
             };
             transaction.execute(
@@ -1368,11 +1440,15 @@ impl Store {
             "PDF-Anhang fehlt im lokalen Speicher.",
         )?;
         individual_training::replace_changed(&transaction, &previous_plans, &workspace)?;
+        session_types::save_colors(&transaction, &workspace.session_type_colors)?;
+        let session_types = session_types::load(&transaction)?;
         transaction.execute("INSERT INTO documents (id, schema_version, revision, payload) VALUES (1, 2, ?1, ?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, payload=excluded.payload", params![revision as i64, payload])?;
+        content_categories::replace_changed(&transaction, &workspace, &session_types)?;
         transaction.commit()?;
         Ok(Snapshot {
             revision,
             workspace,
+            session_types,
         })
     }
     pub(crate) fn export_backup(&mut self, path: &Path) -> Result<()> {
@@ -1495,6 +1571,41 @@ impl Store {
 mod tests {
     use super::*;
     const FIXTURE: &str = include_str!("../../fixtures/workspace-v2.json");
+    #[test]
+    fn goals_preference_defaults_to_enabled_on_v8_upgrade_and_persists_after_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v8.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        store.acknowledge_welcome_modal(3).unwrap();
+        save(&mut store, workspace(), 0).unwrap();
+        store.restore(FIXTURE, 1).unwrap();
+        let backup = store.backup().unwrap();
+        store
+            .connection
+            .execute_batch(
+                "DROP TABLE content_category_refs; DROP TABLE general_preferences; DROP TABLE session_types; PRAGMA user_version=8;",
+            )
+            .unwrap();
+        drop(store);
+
+        let mut store = Store::open(&path).unwrap();
+        assert!(store.load_use_goals().unwrap());
+        store.save_use_goals(false).unwrap();
+        assert_eq!(store.load_welcome_modal_version().unwrap(), Some(3));
+        assert_eq!(store.load().unwrap().revision, 2);
+        assert_eq!(store.backup().unwrap(), backup);
+        drop(store);
+
+        let mut store = Store::open(&path).unwrap();
+        assert!(!store.load_use_goals().unwrap());
+        store.recover(2).unwrap();
+        store.restore(&backup, 3).unwrap();
+        assert!(!store.load_use_goals().unwrap());
+        store.save_use_goals(true).unwrap();
+        drop(store);
+        assert!(Store::open(&path).unwrap().load_use_goals().unwrap());
+    }
+
     #[test]
     fn welcome_version_is_monotonic_and_persists_after_reopen() {
         let path = std::env::temp_dir().join(format!(
@@ -1702,8 +1813,9 @@ mod tests {
                         .connection
                         .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                         .unwrap(),
-                    8
+                    SQLITE_SCHEMA_VERSION
                 );
+                assert!(store.load_use_goals().unwrap());
                 assert_eq!(
                     store.load_welcome_modal_version().unwrap(),
                     (version >= 6).then_some(1)
@@ -1951,7 +2063,7 @@ mod tests {
     }
 
     #[test]
-    fn existing_v8_tasks_get_default_titles_and_can_be_renamed_without_schema_changes() {
+    fn existing_tasks_get_default_titles_and_can_be_renamed_without_schema_changes() {
         let mut store = store();
         let mut data = workspace();
         let mut plans = individual_training::fixture_plans();
@@ -1974,7 +2086,7 @@ mod tests {
             (version, sql)
         };
         let before = schema(&store);
-        assert_eq!(before.0, 8);
+        assert_eq!(before.0, SQLITE_SCHEMA_VERSION);
         assert!(
             !document(&store.connection)
                 .unwrap()
@@ -2302,6 +2414,98 @@ mod tests {
     }
 
     #[test]
+    fn v9_palette_moves_to_seeded_catalog_and_survives_backup_recovery_and_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v9.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        let mut data = workspace();
+        let bat = SessionType::try_from("BAT".to_owned()).unwrap();
+        data.session_type_colors
+            .insert(bat.clone(), "#123456".into());
+        save(&mut store, data.clone(), 0).unwrap();
+        store
+            .connection
+            .execute_batch("DROP TABLE content_category_refs; DROP TABLE session_types; PRAGMA user_version=9;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE documents SET payload = ?1 WHERE id = 1",
+                [to_payload(&data).unwrap()],
+            )
+            .unwrap();
+        drop(store);
+
+        let mut store = Store::open(&path).unwrap();
+        let snapshot = store.load().unwrap();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(
+            to_payload(&snapshot.workspace).unwrap(),
+            to_payload(&data).unwrap()
+        );
+        assert!(
+            !document(&store.connection)
+                .unwrap()
+                .unwrap()
+                .payload
+                .contains("sessionTypeColors")
+        );
+        let seed = &session_types::SEED[0];
+        let first = &snapshot.session_types[0];
+        assert_eq!(
+            (&first.id, &first.code, first.color.as_str()),
+            (&seed.id, &seed.code, "#123456")
+        );
+
+        store
+            .connection
+            .execute(
+                "UPDATE session_types SET name = 'Lokaler Name' WHERE code = 'BAT'",
+                [],
+            )
+            .unwrap();
+        let original = store.backup().unwrap();
+        let mut replacement: Backup = serde_json::from_str(&original).unwrap();
+        replacement
+            .workspace
+            .session_type_colors
+            .insert(bat.clone(), "#fedcba".into());
+        store
+            .restore(&serde_json::to_string(&replacement).unwrap(), 1)
+            .unwrap();
+        assert_eq!(
+            store.load().unwrap().workspace.session_type_colors[&bat],
+            "#fedcba"
+        );
+        store.recover(2).unwrap();
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        let snapshot = store.load().unwrap();
+        assert_eq!(snapshot.session_types[0].id, seed.id);
+        assert_eq!(snapshot.session_types[0].name, "Lokaler Name");
+        assert_eq!(snapshot.workspace.session_type_colors[&bat], "#123456");
+        assert_eq!(store.backup().unwrap(), original);
+    }
+
+    #[test]
+    fn empty_catalog_is_seeded_with_the_same_ids_on_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("catalog.sqlite3");
+        let store = Store::open(&path).unwrap();
+        let original = serde_json::to_value(store.load().unwrap().session_types).unwrap();
+        store
+            .connection
+            .execute("DELETE FROM session_types", [])
+            .unwrap();
+        drop(store);
+
+        let store = Store::open(&path).unwrap();
+        let reseeded = serde_json::to_value(store.load().unwrap().session_types).unwrap();
+        assert_eq!(reseeded, original);
+    }
+
+    #[test]
     fn session_type_colors_default_for_old_data_and_reject_invalid_maps_atomically() {
         let mut old = serde_json::from_str::<serde_json::Value>(FIXTURE).unwrap();
         old["workspace"]
@@ -2435,6 +2639,109 @@ mod tests {
         assert_eq!(original.backup().unwrap(), restored.backup().unwrap());
     }
 
+    fn return_to_v10(store: &Store) {
+        store
+            .connection
+            .execute_batch(
+                "DROP TABLE content_category_refs;
+             DELETE FROM session_types WHERE scope = 'contentOnly';
+             ALTER TABLE session_types DROP COLUMN scope;
+             PRAGMA user_version=10;",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn v10_content_categories_get_foreign_keys_for_templates_sessions_and_baselines() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v10.sqlite3");
+        let store = Store::open(&path).unwrap();
+        return_to_v10(&store);
+        let fixture: Backup =
+            serde_json::from_str(include_str!("../../fixtures/workspace-regeneration.json"))
+                .unwrap();
+        let mut data = fixture.workspace;
+        data.templates[0].contents[0].category = "Alter Typ".into();
+        let session = &mut data.cycles[0].sessions[0];
+        let block = &mut session.contents[0];
+        block.category = "Aufwärmen".into();
+        let block_id = block.id.clone();
+        let baseline = &mut session.generation_baseline.as_mut().unwrap().contents[0];
+        baseline.id.clone_from(&block_id);
+        baseline.category = "ET".into();
+        let payload = to_live_payload(&mut data).unwrap();
+        store.connection.execute(
+            "INSERT INTO documents (id, schema_version, revision, payload) VALUES (1, 2, 4, ?1)",
+            [&payload],
+        ).unwrap();
+        drop(store);
+
+        let mut store = Store::open(&path).unwrap();
+        let snapshot = store.load().unwrap();
+        assert_eq!(snapshot.revision, 4);
+        let lookup = |store: &Store, kind: &str, id: &str| -> Option<String> {
+            store.connection.query_row(
+                "SELECT fk_category FROM content_category_refs WHERE owner_kind = ?1 AND block_id = ?2",
+                params![kind, id],
+                |row| row.get(0),
+            ).unwrap()
+        };
+        let category_id = |code: &str| -> Option<String> {
+            snapshot
+                .session_types
+                .iter()
+                .find(|row| row.code == code)
+                .map(|row| row.id.clone())
+        };
+        assert_eq!(
+            lookup(&store, "session", &block_id),
+            category_id("Aufwärmen")
+        );
+        assert_eq!(lookup(&store, "baseline", &block_id), category_id("ET"));
+        assert_eq!(
+            lookup(&store, "template", &data.templates[0].contents[0].id),
+            None
+        );
+        assert_eq!(
+            snapshot.workspace.templates[0].contents[0].category,
+            "Alter Typ"
+        );
+        assert_eq!(
+            document(&store.connection).unwrap().unwrap().payload,
+            payload
+        );
+        assert!(store.connection.execute(
+            "UPDATE content_category_refs SET fk_category = '4a4b9d1c-8363-4651-9af0-2606b5b04079'
+             WHERE owner_kind = 'session'",
+            [],
+        ).is_err());
+
+        data.cycles[0].sessions[0].contents[0].category = "Pause".into();
+        store
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_category_change BEFORE UPDATE ON content_category_refs
+             BEGIN SELECT RAISE(ABORT, 'simulated category write failure'); END;",
+            )
+            .unwrap();
+        assert!(save(&mut store, data.clone(), 4).is_err());
+        assert_eq!(store.load().unwrap().revision, 4);
+        assert_eq!(
+            lookup(&store, "session", &block_id),
+            category_id("Aufwärmen")
+        );
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER reject_category_change;")
+            .unwrap();
+        save(&mut store, data, 4).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(lookup(&store, "session", &block_id), category_id("Pause"));
+        assert_eq!(lookup(&store, "baseline", &block_id), category_id("ET"));
+    }
+
     #[test]
     fn legacy_content_types_normalize_on_database_load_and_backup_restore() {
         let mut backup: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
@@ -2477,7 +2784,8 @@ mod tests {
         let session = &mut backup["workspace"]["cycles"][0]["sessions"][0];
         session["sessionType"] = "ET".into();
         session["contents"][0]["category"] = "Regeneration".into();
-        let mut store = store();
+        let store = store();
+        return_to_v10(&store);
         store
             .connection
             .execute(
@@ -2485,6 +2793,7 @@ mod tests {
                 [backup["workspace"].to_string()],
             )
             .unwrap();
+        let mut store = Store::from_connection(store.connection).unwrap();
         let loaded = store.load().unwrap();
         let restored = store.restore(&backup.to_string(), 1).unwrap();
         let mut expected = backup["workspace"].clone();
@@ -2744,6 +3053,24 @@ mod tests {
         ));
     }
     #[test]
+    fn backup_restore_can_replace_a_damaged_live_document() {
+        let mut store = store();
+        save(&mut store, workspace(), 0).unwrap();
+        store
+            .connection
+            .execute("UPDATE documents SET payload = ?1", [r#"{"damaged":true}"#])
+            .unwrap();
+
+        assert_eq!(store.restore(FIXTURE, 1).unwrap().revision, 2);
+        let recovery: String = store
+            .connection
+            .query_row("SELECT payload FROM recovery", [], |row| row.get(0))
+            .unwrap();
+        let recovery: serde_json::Value = serde_json::from_str(&recovery).unwrap();
+        assert_eq!(recovery["damaged"], true);
+        assert!(recovery["sessionTypeColors"].is_object());
+    }
+    #[test]
     fn disk_reopen_and_schema_version_preserve_edits() {
         let path = std::env::temp_dir().join(format!(
             "ankerzug-test-{}-{}.sqlite3",
@@ -2786,7 +3113,7 @@ mod tests {
                     .connection
                     .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
                     .unwrap(),
-                8
+                SQLITE_SCHEMA_VERSION
             );
         }
         std::fs::remove_file(path).unwrap();
@@ -2819,7 +3146,7 @@ mod tests {
                 .connection
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
                 .unwrap(),
-            8
+            SQLITE_SCHEMA_VERSION
         );
         let snapshot = restored.restore(&backup, 0).unwrap();
         assert_eq!(
@@ -2835,7 +3162,7 @@ mod tests {
     #[test]
     fn unknown_future_schema_is_not_reset() {
         let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch("PRAGMA user_version=9").unwrap();
+        connection.execute_batch("PRAGMA user_version=12").unwrap();
         assert!(Store::from_connection(connection).is_err());
     }
     #[test]
