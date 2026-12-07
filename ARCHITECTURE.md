@@ -881,7 +881,7 @@ browser SDK. Rust sends the allowlisted HTTP headers, UTF-8 body, effective
 access mode, effective name-sharing permission and a native correlation ID.
 The Angular dispatcher reconstructs the web-standard request without making a
 network call. The official TypeScript
-SDK registers the parameterless `get_version` tool and seven planning tools.
+SDK registers the parameterless `get_version` tool and eight planning tools.
 The version handler reads the running application's version through Tauri's
 existing app API and returns `{ version }` as structured content. Tool handlers
 check access using the mode supplied through IPC. The caller cannot supply
@@ -912,14 +912,17 @@ the plan. Unsaved editor changes are visible after autosave commits them.
 | -------------------------------- | ---------------------------------------------- | --------------------------------- |
 | `list_macrocycles`               | Cycle dates and main competition ID            |                                   |
 | `list_mesocycles`                | Phase dates, profile and priorities            | `phaseType`                       |
-| `list_training_sessions`         | Dates, times, status, planning flag and blocks | `status`, `sessionType`, `search` |
+| `list_training_sessions`         | Dates, times, status, planning flag and blocks | `status`, `sessionType`, `individuallyPlanned`, `search` |
+| `list_training_templates`        | Global template library, durations and blocks  | `sessionType`                    |
 | `list_competitions`              | Dates, priority, location and main marker      | `priority`                        |
 | `list_special_periods`           | Dates, type and training policy                | `type`                            |
 | `list_individual_training_plans` | Archer plan ID, age class and task count        |                                   |
 | `list_individual_training_tasks` | Planned tasks, dates, status and arrows         | `archerPlanId`, `status`          |
 
-All seven accept optional `macrocycleId`, `limit` (25 by default, up to 100)
-and `offset`. Archer plans follow saved order. The other tools also accept
+All eight accept optional `limit` (25 by default, up to 100) and `offset`.
+Templates follow library order and are shared across macrocycles. The other
+seven tools accept optional `macrocycleId`. Archer plans follow saved order.
+The six dated tools also accept
 inclusive ISO date-only `from` and `to` bounds and `order` (`asc` by default).
 A date range matches session and competition dates and overlaps macrocycle,
 mesocycle, special period and individual task intervals. A task with just one
@@ -927,9 +930,14 @@ date matches on that date. Undated tasks come last and appear only without date
 bounds. Child records identify their owning macrocycle. Individual tasks identify
 their archer plan and use the statuses `open`, `started` and `completed`.
 Session results include the recorded status even for cancellations and moved
-origins. MCP queries expose planned data and omit measurements and attachments.
+origins. The optional boolean `individuallyPlanned` filters by the stored
+content-planning flag independently of appointment status and block count.
+Use `status: "planned"`, `from: today` and `individuallyPlanned: false` to find
+upcoming sessions that still need content planning. MCP queries expose planned
+data and omit measurements and attachments.
 
-Archer names and user-entered planning text across all seven tools require the
+Archer names and user-entered planning text, including template names,
+descriptions and block text, require the
 user to select **Schützennamen und Planungstexte für MCP freigeben** in the main
 window's MCP settings and save. This includes shared free text because copying
 an individual task to a session block can embed a name in ordinary text. The
