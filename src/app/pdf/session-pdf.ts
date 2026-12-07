@@ -161,9 +161,10 @@ export function renderSessionLandscapePdf(
   let elapsed = 0;
   let attachmentNumber = 0;
   for (const block of session.contents) {
+    const end = elapsed + block.durationMinutes;
     const values = [
       block.category || '–',
-      `${block.durationMinutes} (${elapsed + block.durationMinutes}) min`,
+      `${clock(session.startTime, elapsed)}-${clock(session.startTime, end)}\n${block.durationMinutes} (${end}) min`,
       block.goals,
       [
         gameName(block, games) ? `Spiel: ${gameName(block, games)}` : '',
@@ -176,9 +177,11 @@ export function renderSessionLandscapePdf(
       block.notes,
     ];
     const cells = values.map((value, index) => wrap(value, columns[index]));
+    const timeCellHeight = 4 + cells[1].length * line;
     let position = 0;
     while (position < Math.max(...cells.map((cell) => cell.length))) {
-      if (y + 10 > bottom) nextPage();
+      const minimumHeight = position === 0 ? Math.max(10, timeCellHeight) : 10;
+      if (y + minimumHeight > bottom) nextPage();
       const availableLines = Math.max(1, Math.floor((bottom - y - 4) / line));
       const count = Math.min(
         availableLines,
@@ -191,7 +194,7 @@ export function renderSessionLandscapePdf(
       position += count;
       if (position < Math.max(...cells.map((cell) => cell.length))) nextPage();
     }
-    elapsed += block.durationMinutes;
+    elapsed = end;
   }
   if (!session.contents.length) {
     const height = 12;
