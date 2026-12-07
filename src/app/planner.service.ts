@@ -22,13 +22,15 @@ import {
   macroCyclePackage,
 } from './exports/exchange';
 import { calendarPlan, csvPlan, markdownPlan, exportFilename } from './exports/readable';
-import { inject, Injectable, signal } from '@angular/core';
+import { computed, inject, Injectable, signal } from '@angular/core';
 import {
   AppError,
   mainCompetition,
   Competition,
   Content,
   id,
+  IndividualTrainingPlan,
+  IndividualTrainingTask,
   MacroCycle,
   MesoCycle,
   Occurrence,
@@ -40,6 +42,8 @@ import {
   defaultPlanning,
   defaultSessionTypeColors,
   normalizeSessionTypeColors,
+  DEFAULT_CATEGORY_CATALOG,
+  sessionTypeLabels,
 } from './models';
 import {
   contextKey,
@@ -50,7 +54,9 @@ import {
   captureOriginalPlan,
   applyTemplate,
   generatePreview,
+  individualTrainingTaskError,
   newContent,
+  newCycle,
   nextOffset,
   sequenceContents,
   sequenceWorkspace,
@@ -62,10 +68,36 @@ import { ContentPreview } from './content-planning';
 import { DataAccessService } from './data-access.service';
 import { projectedTimeline, TimelinePreview } from './timeline';
 import { applyRegeneration, regenerationPreview } from './regeneration';
+import {
+  individualTrainingProfileError,
+  nextIndividualTrainingCycle,
+  projectIndividualTrainingTransfer,
+  reorderIndividualTrainingTasks,
+} from './individual-training/individual-training';
+import type { IndividualTrainingPdfOptions } from './pdf/individual-training-pdf-options';
 @Injectable({ providedIn: 'root' })
 export class PlannerService {
   private readonly access = inject(DataAccessService);
   private readonly pdfValidator = inject(GamePdfValidationService);
+  private readonly categoryCatalog = signal(DEFAULT_CATEGORY_CATALOG);
+  private readonly sessionTypeCatalog = computed(() =>
+    this.categoryCatalog().filter(({ scope }) => scope === 'sessionAndContent'),
+  );
+  readonly sessionTypes = computed(() => this.sessionTypeCatalog().map(({ code }) => code));
+  readonly sessionTypeLabels = computed(() => sessionTypeLabels(this.sessionTypeCatalog()));
+  readonly contentCategories = computed(() => this.categoryCatalog().map(({ code }) => code));
+  private readonly contentCategoryLabels = computed(() =>
+    Object.fromEntries(
+      this.categoryCatalog().map(({ code, name, scope }) => [
+        code,
+        scope === 'sessionAndContent' ? `${code} · ${name}` : name,
+      ]),
+    ),
+  );
+  contentTypeLabel(category: string): string {
+    const labels = this.contentCategoryLabels();
+    return Object.hasOwn(labels, category) ? labels[category] : category;
+  }
   readonly workspace = signal<Workspace>({
     cycles: [],
     templates: [],
@@ -146,6 +178,14 @@ export class PlannerService {
   acknowledgeWarning(cycle: MacroCycle, context: string): void {
     if (!cycle.warningDecisions.includes(context)) cycle.warningDecisions.push(context);
     this.changed();
+  }
+  newCycleDraft(): MacroCycle {
+    const { cycles, planningTemplate } = this.workspace();
+    const latestEnd = cycles.reduce<string | undefined>(
+      (latest, cycle) => (latest === undefined || cycle.endDate > latest ? cycle.endDate : latest),
+      undefined,
+    );
+    return newCycle(planningTemplate, latestEnd);
   }
   createCycle(cycle: MacroCycle): void {
     const errors = validateCycle(cycle);
@@ -509,6 +549,7 @@ export class PlannerService {
   async load(): Promise<void> {
     try {
       const snapshot = await this.access.load();
+      this.categoryCatalog.set(snapshot.sessionTypes ?? DEFAULT_CATEGORY_CATALOG);
       snapshot.workspace.cycles.forEach(
         (cycle) => (cycle.planning = normalizePlanning(cycle.planning)),
       );
@@ -619,6 +660,111 @@ export class PlannerService {
       for (const attachment of game.attachments) this.pendingAttachmentBytes.delete(attachment.id);
     this.changed();
   }
+  private individualTrainingCycle(cycleId: string): MacroCycle {
+    const cycle = this.workspace().cycles.find((candidate) => candidate.id === cycleId);
+    if (!cycle) throw new Error('Makrozyklus fehlt.');
+    return cycle;
+  }
+  private individualTrainingPlan(cycleId: string, planId: string): IndividualTrainingPlan {
+    const plan = this.individualTrainingCycle(cycleId).individualPlans?.find(
+      (candidate) => candidate.id === planId,
+    );
+    if (!plan) throw new Error('Individualplan fehlt.');
+    return plan;
+  }
+  saveIndividualTrainingProfile(
+    cycleId: string,
+    profile: Omit<IndividualTrainingPlan, 'tasks'>,
+  ): void {
+    const cycle = this.individualTrainingCycle(cycleId);
+    const plans = cycle.individualPlans ?? [];
+    const error = individualTrainingProfileError(profile, plans);
+    if (error) throw new Error(error);
+    const normalized = { ...profile, name: profile.name.trim() };
+    const existing = plans.find((plan) => plan.id === profile.id);
+    if (existing) {
+      if (
+        existing.name === normalized.name &&
+        existing.bowClass === normalized.bowClass &&
+        existing.ageClass === normalized.ageClass
+      )
+        return;
+      Object.assign(existing, normalized);
+    } else {
+      cycle.individualPlans = [...plans, { ...normalized, tasks: [] }];
+    }
+    this.saveIndividualTrainingChange();
+  }
+  deleteIndividualTrainingPlan(cycleId: string, planId: string): void {
+    const cycle = this.individualTrainingCycle(cycleId);
+    const plans = cycle.individualPlans ?? [];
+    const remaining = plans.filter((plan) => plan.id !== planId);
+    if (remaining.length === plans.length) return;
+    if (remaining.length) cycle.individualPlans = remaining;
+    else delete cycle.individualPlans;
+    this.saveIndividualTrainingChange();
+  }
+  saveIndividualTrainingTask(cycleId: string, planId: string, task: IndividualTrainingTask): void {
+    const plan = this.individualTrainingPlan(cycleId, planId);
+    const error = individualTrainingTaskError(task);
+    if (error) throw new Error(error);
+    const index = plan.tasks.findIndex((candidate) => candidate.id === task.id);
+    if (index < 0) plan.tasks.push({ ...task });
+    else plan.tasks[index] = { ...task };
+    this.saveIndividualTrainingChange();
+  }
+  deleteIndividualTrainingTask(cycleId: string, planId: string, taskId: string): void {
+    const plan = this.individualTrainingPlan(cycleId, planId);
+    const tasks = plan.tasks.filter((task) => task.id !== taskId);
+    if (tasks.length === plan.tasks.length) return;
+    plan.tasks = tasks;
+    this.saveIndividualTrainingChange();
+  }
+  reorderIndividualTrainingTask(
+    cycleId: string,
+    planId: string,
+    taskId: string,
+    index: number,
+  ): void {
+    const plan = this.individualTrainingPlan(cycleId, planId);
+    const reordered = reorderIndividualTrainingTasks(plan.tasks, taskId, index);
+    if (!reordered) return;
+    plan.tasks = reordered;
+    this.saveIndividualTrainingChange();
+  }
+  async transferIndividualTrainingTasks(cycleId: string, destinationId: string): Promise<number> {
+    const cycle = this.individualTrainingCycle(cycleId);
+    const destination = nextIndividualTrainingCycle(cycle, this.workspace().cycles);
+    if (destination?.id !== destinationId)
+      throw new Error('Der nächste Makrozyklus hat sich geändert. Bitte erneut prüfen.');
+    const { sourcePlans, destinationPlans, moved } = projectIndividualTrainingTransfer(
+      cycle,
+      destination,
+    );
+    if (!moved) return 0;
+    cycle.individualPlans = sourcePlans;
+    destination.individualPlans = destinationPlans;
+    this.changed();
+    await this.settled();
+    return moved;
+  }
+  async exportIndividualTrainingPdf(
+    cycleId: string,
+    planId: string,
+    options: IndividualTrainingPdfOptions,
+  ): Promise<void> {
+    await this.settled();
+    const plan = structuredClone(this.individualTrainingPlan(cycleId, planId));
+    const { createIndividualTrainingPdf, individualTrainingPdfFilename } =
+      await import('./pdf/individual-training-pdf');
+    const document = createIndividualTrainingPdf(plan, options, this.sessionTypeLabels());
+    const bytes = Array.from(new Uint8Array(document.output('arraybuffer')));
+    await this.access.exportSessionPdf(individualTrainingPdfFilename(plan), bytes);
+  }
+  private saveIndividualTrainingChange(): void {
+    this.changed();
+    void this.flush();
+  }
   async attachGamePdfs(game: Game): Promise<void> {
     await this.settled();
     const selected = await this.access.pickGamePdfs();
@@ -703,7 +849,7 @@ export class PlannerService {
     this.changed();
     await this.settled();
   }
-  async exportSessionPdf(cycle: MacroCycle, session: Session): Promise<void> {
+  async exportSessionPdf(cycle: MacroCycle, session: Session, useGoals = true): Promise<void> {
     await this.settled();
     const cycleCopy = structuredClone(cycle);
     const sessionCopy = structuredClone(session);
@@ -713,6 +859,7 @@ export class PlannerService {
       cycleCopy,
       sessionCopy,
       structuredClone(this.workspace().games ?? []),
+      useGoals,
     );
     await appendSessionAttachments(document, sessionCopy, (content) =>
       this.contentAttachmentBytes(content),
@@ -720,7 +867,11 @@ export class PlannerService {
     const bytes = Array.from(new Uint8Array(document.output('arraybuffer')));
     return this.access.exportSessionPdf(sessionPdfFilename(sessionCopy), bytes);
   }
-  async exportSessionLandscapePdf(cycle: MacroCycle, session: Session): Promise<void> {
+  async exportSessionLandscapePdf(
+    cycle: MacroCycle,
+    session: Session,
+    useGoals = true,
+  ): Promise<void> {
     await this.settled();
     const cycleCopy = structuredClone(cycle);
     const sessionCopy = structuredClone(session);
@@ -730,6 +881,7 @@ export class PlannerService {
       cycleCopy,
       sessionCopy,
       structuredClone(this.workspace().games ?? []),
+      useGoals,
     );
     await appendSessionAttachments(document, sessionCopy, (content) =>
       this.contentAttachmentBytes(content),
@@ -888,7 +1040,7 @@ export class PlannerService {
     const snapshot = await this.access.recover(this.revision);
     this.acceptRestore(snapshot);
   }
-  async restoreSelected(confirm: (counts: BackupCounts) => boolean): Promise<boolean> {
+  async restoreSelected(confirm: (counts: BackupCounts) => Promise<boolean>): Promise<boolean> {
     const selected = await this.access.selectBackup();
     if (!selected) return false;
     if (selected.kind === 'legacy') {
@@ -901,11 +1053,11 @@ export class PlannerService {
         throw new Error('Ungültiges oder inkompatibles Backup.');
       }
       if (
-        !confirm({
+        !(await confirm({
           cycles: parsed.workspace.cycles.length,
           templates: parsed.workspace.templates.length,
           games: parsed.workspace.games?.length ?? 0,
-        })
+        }))
       )
         return false;
       await this.restore(selected.contents);
@@ -913,7 +1065,7 @@ export class PlannerService {
     }
     let applied = false;
     try {
-      if (!confirm(selected)) return false;
+      if (!(await confirm(selected))) return false;
       for (const pdf of selected.pdfs) {
         const bytes = await this.access.readBackupPdf(selected.token, pdf.id);
         const attachment = { filename: pdf.filename, bytes };
@@ -940,6 +1092,7 @@ export class PlannerService {
     this.acceptRestore(snapshot);
   }
   private acceptRestore(snapshot: Snapshot): void {
+    if (snapshot.sessionTypes) this.categoryCatalog.set(snapshot.sessionTypes);
     snapshot.workspace.cycles.forEach(
       (cycle) => (cycle.planning = normalizePlanning(cycle.planning)),
     );

@@ -1,9 +1,16 @@
 import { gameErrors, gameReferenceErrors } from './games/games';
 import {
+  IndividualTrainingTaskDraft,
+  individualTrainingProfileError,
+  validIndividualTrainingId,
+} from './individual-training/individual-training';
+import {
   GenerationBaseline,
   MESOCYCLE_COLORS,
   AREAS,
   SESSION_TYPES,
+  INDIVIDUAL_TRAINING_STATUS_LABELS,
+  IndividualTrainingTask,
   PERIOD_TYPES,
   POLICIES,
   WEEK_PROFILES,
@@ -32,6 +39,25 @@ export function validDate(date: string): boolean {
   const time = Date.parse(date + 'T00:00:00Z');
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date;
 }
+export function individualTrainingTaskError(task: IndividualTrainingTaskDraft): string | null {
+  if (!validIndividualTrainingId(task.id)) return 'Ungültige Kennung der Aufgabe.';
+  if (typeof task.title !== 'string' || !task.title.trim()) return 'Bitte einen Titel eingeben.';
+  if (Array.from(task.title).length > 120) return 'Der Titel darf höchstens 120 Zeichen enthalten.';
+  if (!task.sessionType || !SESSION_TYPES.includes(task.sessionType))
+    return 'Bitte einen Einheitentyp auswählen.';
+  if (!Object.hasOwn(INDIVIDUAL_TRAINING_STATUS_LABELS, task.status))
+    return 'Bitte einen gültigen Aufgabenstatus auswählen.';
+  if (task.arrowCount !== null && !integer(task.arrowCount, 0, 5000))
+    return 'Die Pfeilzahl muss eine ganze Zahl zwischen 0 und 5000 sein.';
+  if (
+    (task.startDate !== null && !validDate(task.startDate)) ||
+    (task.endDate !== null && !validDate(task.endDate))
+  )
+    return 'Bitte gültige Aufgabendaten eingeben.';
+  if (task.startDate !== null && task.endDate !== null && task.startDate > task.endDate)
+    return 'Das Ende der Aufgabe darf nicht vor ihrem Beginn liegen.';
+  return null;
+}
 export function localDate(now = new Date()): string {
   const year = now.getFullYear().toString().padStart(4, '0');
   const month = (now.getMonth() + 1).toString().padStart(2, '0');
@@ -45,17 +71,42 @@ export const dayNumber = (date: string): number => Date.parse(date + 'T00:00:00Z
 export const dateAt = (day: number): string => new Date(day * DAY).toISOString().slice(0, 10);
 export const dayCount = (start: string, end: string): number =>
   dayNumber(end) - dayNumber(start) + 1;
-export function newCycle(planning = defaultPlanning()): MacroCycle {
+
+export function individualTrainingTaskDatePreset(
+  cycleStart: string,
+  tasks: readonly IndividualTrainingTask[],
+  weeks: 1 | 2 | 4,
+): { startDate: string; endDate: string } | null {
+  let startDate = cycleStart;
+  for (let index = tasks.length - 1; index >= 0; index--) {
+    const endDate = tasks[index].endDate;
+    if (endDate !== null) {
+      startDate = endDate;
+      break;
+    }
+  }
+  if (!validDate(startDate)) return null;
+  const endDate = dateAt(dayNumber(startDate) + weeks * 7);
+  return validDate(endDate) ? { startDate, endDate } : null;
+}
+
+export function newCycle(planning = defaultPlanning(), startDate = '2026-09-28'): MacroCycle {
+  const end = new Date(dayNumber(startDate) * DAY);
+  const startDay = end.getUTCDate();
+  // Day zero of the following month is the target month's last day.
+  end.setUTCMonth(end.getUTCMonth() + 7, 0);
+  end.setUTCDate(Math.min(startDay, end.getUTCDate()));
+  const endDate = end.getUTCFullYear() > 9999 ? '9999-12-31' : end.toISOString().slice(0, 10);
   const competitionId = id();
   return {
     id: id(),
     name: '',
-    startDate: '2026-09-28',
+    startDate,
     athlete: '',
     discipline: 'Halle',
     ageClass: '',
     goal: '',
-    endDate: '2026-12-06',
+    endDate,
     mainCompetitionId: competitionId,
     planning: structuredClone(planning),
     weeks: [],
@@ -66,7 +117,7 @@ export function newCycle(planning = defaultPlanning()): MacroCycle {
       {
         id: competitionId,
         name: '',
-        date: '2026-12-06',
+        date: endDate,
         priority: 'A',
         location: '',
       },
@@ -685,6 +736,15 @@ export function validateCycle(c: MacroCycle): string[] {
       errors.push('Einheit verweist auf fehlende Phase oder Slot.');
     errors.push(...validateContents(s.contents));
   }
+  const plans = c.individualPlans ?? [];
+  for (const plan of plans) {
+    const profileError = individualTrainingProfileError(plan, plans);
+    if (profileError) errors.push(profileError);
+    for (const task of plan.tasks) {
+      const taskError = individualTrainingTaskError(task);
+      if (taskError) errors.push(taskError);
+    }
+  }
   return errors;
 }
 export function validateContents(contents: Content[]): string[] {
@@ -706,7 +766,16 @@ export function validateContents(contents: Content[]): string[] {
   );
 }
 export function validateWorkspace(w: Workspace): string[] {
+  const individualTrainingIds = w.cycles.flatMap((cycle) =>
+    (cycle.individualPlans ?? []).flatMap((plan) => [
+      plan.id,
+      ...plan.tasks.map((task) => task.id),
+    ]),
+  );
   return [
+    ...(new Set(individualTrainingIds).size !== individualTrainingIds.length
+      ? ['Individualtraining enthält doppelte Kennungen.']
+      : []),
     ...gameErrors(w.games ?? []),
     ...gameReferenceErrors(w),
     ...w.cycles.flatMap(validateCycle),
@@ -759,14 +828,13 @@ export function cycleWarnings(c: MacroCycle): string[] {
       messages.push(`Einheit am ${session.date}: außerhalb des Makrozyklus.`);
   return messages;
 }
-export function contentWarnings(s: { contents: Content[]; plannedDuration: number }): string[] {
+export function contentWarnings(contents: readonly Content[]): string[] {
   const warnings: string[] = [];
   let end = 0;
-  for (const b of s.contents) {
+  for (const b of contents) {
     if (b.startOffsetMinutes < end) warnings.push(`${b.content}: zeitliche Überschneidung.`);
     if (b.startOffsetMinutes > end) warnings.push(`${b.content}: ungeplante Lücke.`);
     end = Math.max(end, b.startOffsetMinutes + b.durationMinutes);
-    if (end > s.plannedDuration) warnings.push(`${b.content}: außerhalb der geplanten Dauer.`);
   }
   return warnings;
 }

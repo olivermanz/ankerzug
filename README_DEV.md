@@ -90,8 +90,16 @@ arrow counts show coverage. Changes and deletions update the derived views.
 **Wettkämpfe** exposes existing competition controls, while **Einstellungen**
 contains the planning proposal and warning configuration previously shown in the
 mesocycle editor. Its read-only **Info** subpage exposes Ankerzug's GPLv3 terms (GPL-3.0-only)
-and the complete bundled third-party license notices for offline reading. New views
-use shared planned data only.
+and the complete bundled third-party license notices for offline reading.
+
+**Individualtraining** opens the selected macrocycle's archer list. Add an
+archer, enter the profile, then open the plan to create and reorder tasks.
+Task dates and planned arrow counts are optional, and dates outside the
+macrocycle are flagged. Use **PDF Export** in the archer plan to filter tasks
+by date and status and open an A4 portrait preview with writing space. From the
+archer overview, transfer open and started tasks to the next eligible
+macrocycle after confirming the destination. The destination keeps existing
+profiles for exact name matches.
 
 Native window closure flushes valid pending edits before exiting; failed writes
 require explicit confirmation before discarding edits.
@@ -235,14 +243,14 @@ Rebuild and reinstall the desktop application to update installed launcher icons
 ## Data and backup
 
 Rust creates SQLite storage in the OS-specific Tauri app-data directory for
-`net.ankerzug.planner`. **Backup erstellen** opens an operating-system Save As
-dialog with an Ankerzug JSON suggestion; choose the destination to protect a copy
-on another device. Cancelling creates no file and leaves the workspace unchanged.
-Rust validates the `.json` destination and completes a synced temporary write before
-replacing an existing selected file. Restore selects a JSON file (v1 or v2) and
-replaces the complete workspace atomically, retaining the previous workspace in
-the database. **Stand vor Wiederherstellung** restores that copy. The aggregate
-and backup size limit is 200 MiB in this MVP.
+`net.ankerzug.planner`. **Backup erstellen** opens the native Save As dialog
+for an `.ankerzug.zip` archive. The archive includes individual training plans
+and their ordered tasks alongside the rest of the workspace. Rust completes a
+synced temporary write before replacing an existing file. Restore accepts ZIP
+backups and legacy JSON backups (v1 or v2), replaces the workspace atomically,
+and retains the previous state. **Stand vor Wiederherstellung** restores that
+copy. Macrocycle packages also carry individual plans, assigning fresh IDs on
+import. See ARCHITECTURE.md for format limits.
 
 No SQL, arbitrary filesystem path, ORM entity or native implementation type
 crosses the Angular boundary. See [ARCHITECTURE.md](ARCHITECTURE.md) for the
@@ -250,10 +258,9 @@ contract, migration and storage design.
 
 ## Scope and verification
 
-The current requirements describe a shared training-group plan. Planned load
-profiles, quantities and descriptive goals remain; individual measurements,
-performance/results evaluation, goal-achievement tracking and measured-load
-recommendations are outside scope. Planned shared-equipment changes and material
+The planning scope covers shared group plans and optional per-archer task plans.
+Individual measurements, performance/results evaluation, goal-achievement tracking
+and measured-load recommendations are outside scope. Planned shared-equipment changes and material
 warnings are retired; material remains free text on individual training blocks.
 
 Implemented planning features include macrocycles with independent end dates,

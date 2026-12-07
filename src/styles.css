@@ -363,6 +363,13 @@ input[type='checkbox'] {
   height: 18px;
   cursor: pointer;
 }
+.general-settings-checkbox {
+  width: fit-content;
+  margin-top: 12px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
 .competition-panel {
   border-top: 3px solid #95a981;
 }
@@ -476,16 +483,19 @@ input[type='checkbox'] {
   flex: 0 0 16px;
   border: 1px solid rgb(0 0 0 / 18%);
 }
-.session-type-color-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
-  gap: 10px;
+.session-type-color-list {
+  max-width: 32rem;
 }
-.session-type-color-grid label {
-  display: flex;
+.session-type-color-list label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42px;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
+  min-height: 40px;
+  font-size: 13px;
+}
+.session-type-color-list label + label {
+  border-top: 1px solid var(--line);
 }
 input[type='color'] {
   width: 42px;
@@ -664,18 +674,13 @@ input[type='color'] {
   font-size: 12px;
   font-weight: 700;
 }
-.phase-settings-group {
+.phase-settings-fields {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 10.5rem);
+  align-items: end;
+  gap: 12px;
   padding: 8px 10px;
-  border-bottom: 1px solid #edf0ea;
-}
-.phase-settings-group:last-child {
-  border-bottom: 0;
-}
-.phase-settings-group h4 {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: #52625a;
-  font-size: 12px;
 }
 .shared-settings {
   margin-top: 12px;
@@ -762,6 +767,10 @@ tr.excluded {
   min-height: 38px;
   height: auto;
   line-height: 1.4;
+}
+.session-content-actions {
+  margin-inline-start: auto;
+  flex-wrap: nowrap;
 }
 .offset {
   color: var(--green);

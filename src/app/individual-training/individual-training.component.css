@@ -1,0 +1,188 @@
+.page-heading {
+  align-items: flex-start;
+}
+
+.transfer-hint {
+  margin: 8px 0 0;
+}
+
+.individual-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.archer-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.archer-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.archer-warnings {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding-left: 26px;
+}
+
+.profile-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.profile-actions,
+.task-form-actions {
+  margin-top: 12px;
+}
+
+.task-form-actions {
+  justify-content: flex-end;
+}
+
+.task-title-field,
+.task-date-presets {
+  margin-bottom: 12px;
+}
+
+.task-date-presets button {
+  padding: 4px 8px;
+}
+
+.task-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  overflow: hidden;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.task-row.drop-target {
+  border-color: var(--green);
+}
+
+.task-row.drop-target .task-card {
+  background: #e9efe1;
+}
+
+.task-card {
+  display: grid;
+  text-align: left;
+  padding: 10px 12px;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.task-actions {
+  display: grid;
+  grid-template-rows: repeat(3, minmax(28px, 1fr));
+  border-inline-start: 1px solid var(--line);
+}
+
+.task-card,
+.task-actions button {
+  border: 0;
+  border-radius: 0;
+}
+
+.task-actions button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+}
+
+.task-actions button + button {
+  border-block-start: 1px solid var(--line);
+}
+
+.task-actions button:enabled:hover {
+  background: #edf2e9;
+}
+
+.task-card:focus-visible,
+.task-actions button:focus-visible {
+  outline-offset: -3px;
+}
+
+.task-actions svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.task-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.task-type {
+  margin-left: auto;
+}
+
+.task-description {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.task-status {
+  justify-self: end;
+}
+
+dialog {
+  width: min(520px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 20px;
+  color: var(--ink);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+dialog .actions {
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+
+.pdf-filters {
+  display: grid;
+  gap: 7px;
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.pdf-filters label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 760px) {
+  .profile-fields,
+  .archer-card {
+    grid-template-columns: 1fr;
+  }
+}

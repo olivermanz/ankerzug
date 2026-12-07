@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent } from './app.component';
 import { DataAccessService } from './data-access.service';
-import { Backup, SaveInput, Snapshot, Template } from './models';
+import { Backup, DEFAULT_CATEGORY_CATALOG, SaveInput, Snapshot, Template } from './models';
 import compatibilityBackup from '../../fixtures/workspace-v2.json';
 import { PlannerService } from './planner.service';
 import { localDate, newContent, newCycle, newTemplate } from './planning';
@@ -20,6 +20,8 @@ describe('MVP UI acceptance', () => {
     readBackupPdf: ReturnType<typeof vi.fn>;
     applyZipBackup: ReturnType<typeof vi.fn>;
     loadWelcomeModalVersion: ReturnType<typeof vi.fn>;
+    loadUseGoals: ReturnType<typeof vi.fn>;
+    saveUseGoals: ReturnType<typeof vi.fn>;
   };
   async function render(): Promise<void> {
     fixture.detectChanges();
@@ -30,7 +32,7 @@ describe('MVP UI acceptance', () => {
     await render();
     const button = [
       ...(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>),
-    ].find((b) => !b.closest('[inert]') && b.textContent?.trim() === text);
+    ].find((b) => !b.closest('[inert],dialog:not([open])') && b.textContent?.trim() === text);
     expect(button, `Button ${text}`).toBeDefined();
     button!.click();
     await render();
@@ -57,6 +59,8 @@ describe('MVP UI acceptance', () => {
     stored = { revision: 0, workspace: { cycles: [], templates: [] } };
     access = {
       loadWelcomeModalVersion: vi.fn().mockResolvedValue(1),
+      loadUseGoals: vi.fn().mockResolvedValue(true),
+      saveUseGoals: vi.fn().mockResolvedValue(undefined),
       load: vi.fn().mockImplementation(async () => structuredClone(stored)),
       save: vi.fn().mockImplementation(async (input: SaveInput) => {
         stored = {
@@ -78,11 +82,58 @@ describe('MVP UI acceptance', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     fixture = TestBed.createComponent(AppComponent);
     await render();
+    const workspaceDialog = fixture.nativeElement.querySelector(
+      'dialog[aria-labelledby="workspace-confirmation-title"]',
+    ) as HTMLDialogElement;
+    workspaceDialog.showModal = () => (workspaceDialog.open = true);
+    workspaceDialog.close = (value = '') => {
+      workspaceDialog.returnValue = value;
+      workspaceDialog.open = false;
+      workspaceDialog.dispatchEvent(new Event('close'));
+    };
   });
   afterEach(() => {
     fixture.destroy();
     vi.restoreAllMocks();
     TestBed.resetTestingModule();
+  });
+  it('prefills a new cycle from the latest end date, regardless of workspace order', async () => {
+    const planner = TestBed.inject(PlannerService);
+    const root = fixture.nativeElement as HTMLElement;
+    const dateField = (label: string) =>
+      root.querySelector<HTMLInputElement>(`app-date-field[label="${label}"] input`)!.value;
+    await click('Ersten Makrozyklus erstellen →');
+    expect(dateField('Trainingsstart *')).toBe('28.09.2026');
+    expect(dateField('Planungsende *')).toBe('28.03.2027');
+
+    const latest = newCycle(undefined, '2026-02-28');
+    latest.name = 'Letzte Saison';
+    latest.endDate = '2026-08-31';
+    latest.competitions[0].name = 'Sommerfinale';
+    const earlier = newCycle(undefined, '2025-09-01');
+    earlier.name = 'Frühere Saison';
+    earlier.competitions[0].name = 'Winterfinale';
+    stored.workspace.cycles = [latest, earlier];
+    await planner.load();
+    await render();
+    root.querySelectorAll<HTMLButtonElement>('.cycle-link')[1].click();
+    await click('＋ Makrozyklus erstellen');
+
+    expect(dateField('Trainingsstart *')).toBe('31.08.2026');
+    expect(dateField('Planungsende *')).toBe('28.02.2027');
+    expect(dateField('Wettkampftag *')).toBe('28.02.2027');
+
+    await fill('Name des Makrozyklus *', 'Neue Saison');
+    await fill('Name des Wettkampfs *', 'Nächstes Finale');
+    await fill('Planungsende *', '2027-03-01');
+    await click('Makrozyklus anlegen →');
+    await planner.settled();
+    await planner.load();
+    expect(planner.workspace().cycles.find((cycle) => cycle.name === 'Neue Saison')).toMatchObject({
+      startDate: '2026-08-31',
+      endDate: '2027-03-01',
+      competitions: [{ date: '2027-02-28' }],
+    });
   });
   it('hides legacy training areas and preserves them on unrelated edits', async () => {
     const app = fixture.componentInstance;
@@ -127,6 +178,59 @@ describe('MVP UI acceptance', () => {
         { areas: ['SCHIESSTECHNIK'], category: 'ET', content: 'Schussfolge gemeinsam üben' },
       ],
     });
+  });
+
+  it('appends individual training to the selected content block and saves it', async () => {
+    const app = fixture.componentInstance;
+    const cycle = structuredClone(
+      compatibilityBackup.workspace.cycles[0],
+    ) as Snapshot['workspace']['cycles'][number];
+    const session = cycle.sessions[0];
+    session.plannedDuration = 20;
+    session.contents = [newContent(0, 15, 'Aufwärmen'), newContent(15, 15, 'Üben')];
+    cycle.individualPlans = [
+      {
+        id: 'archer',
+        name: 'Änne',
+        ageClass: 'schuetze',
+        bowClass: 'Recurve',
+        tasks: [
+          {
+            id: 'task',
+            title: 'Anker',
+            description: 'Ruhig ankern.',
+            sessionType: 'ET',
+            status: 'started',
+            startDate: null,
+            endDate: null,
+            arrowCount: null,
+          },
+        ],
+      },
+    ];
+    app.planner.workspace().cycles.push(cycle);
+    app.open(cycle);
+    app.tab.set('sessions');
+    app.openSessionEditor(session);
+    await render();
+
+    const root = fixture.nativeElement as HTMLElement;
+    const block = root.querySelectorAll('.content-block')[1];
+    const textarea = block.querySelectorAll('textarea')[1];
+    const button = block.querySelector<HTMLButtonElement>('button:has(+ app-content-attachment)')!;
+    expect(button.textContent?.trim()).toBe('Individualtraining');
+    button.click();
+    await render();
+    await app.planner.flush();
+
+    const expected = 'Üben\n\nÄnne\nAnker\nRuhig ankern.';
+    expect(textarea.value).toBe(expected);
+    expect(root.textContent).not.toContain('außerhalb der geplanten Dauer');
+    expect(stored.workspace.cycles[0].sessions[0].contents.map(({ content }) => content)).toEqual([
+      'Aufwärmen',
+      expected,
+    ]);
+    expect(stored.workspace.cycles[0].sessions[0].plannedDuration).toBe(20);
   });
 
   it('summarizes block minutes and defaults only new blocks to the current focus', async () => {
@@ -224,6 +328,8 @@ describe('MVP UI acceptance', () => {
     const planner = fixture.componentInstance.planner;
     const cycle = newCycle();
     cycle.name = 'Saison';
+    cycle.endDate = '2026-12-06';
+    cycle.competitions[0].date = cycle.endDate;
     cycle.competitions[0].name = 'Wettkampf';
     planner.workspace().cycles.push(cycle);
     fixture.componentInstance.open(cycle);
@@ -506,29 +612,84 @@ describe('MVP UI acceptance', () => {
       expect(stored.workspace[collection]).toHaveLength(49);
     });
   });
-  it('edits persisted global session-type colors in settings', async () => {
-    fixture.componentInstance.tab.set('planning-template');
-    await render();
-    const colors = fixture.nativeElement.querySelectorAll(
-      'input[type="color"]',
-    ) as NodeListOf<HTMLInputElement>;
-    expect(colors).toHaveLength(12);
-    colors[0].value = '#123456';
-    colors[0].dispatchEvent(new Event('input', { bubbles: true }));
+  it('renders the training type names from the stored catalog', async () => {
+    stored.sessionTypes = DEFAULT_CATEGORY_CATALOG.map((entry) => {
+      if (entry.code === 'BAT') return { ...entry, name: 'Lokaler Schwerpunkt' };
+      if (entry.code === 'Pause') return { ...entry, name: 'Lokale Pause' };
+      return entry;
+    });
+    await fixture.componentInstance.planner.load();
+    await click('Einstellungen');
+    await click('Trainingstypen');
+
+    const planner = fixture.componentInstance.planner;
+    expect(planner.contentCategories()).toContain('Pause');
+    expect(planner.contentTypeLabel('Pause')).toBe('Lokale Pause');
+    expect(planner.sessionTypes()).not.toContain('Pause');
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('.session-type-color-list > label')?.textContent).toContain(
+      'BAT · Lokaler Schwerpunkt',
+    );
+  });
+  it('edits persisted global session-type colors in Trainingstypen, one picker per row', async () => {
+    const root = fixture.nativeElement as HTMLElement;
+    await click('Einstellungen');
+    await click('Trainingstypen');
+    const rows = root.querySelectorAll('.session-type-color-list > label');
+    expect(rows).toHaveLength(12);
+    for (const row of rows) {
+      expect(row.querySelectorAll('input[type="color"]')).toHaveLength(1);
+    }
+    expect(root.querySelector('.phase-settings')).toBeNull();
+    const color = rows[0].querySelector('input')!;
+    color.value = '#123456';
+    color.dispatchEvent(new Event('input', { bubbles: true }));
     await render();
     expect(fixture.componentInstance.planner.workspace().sessionTypeColors?.BAT).toBe('#123456');
     await fixture.componentInstance.planner.flush();
     await fixture.componentInstance.planner.load();
     expect(fixture.componentInstance.planner.workspace().sessionTypeColors?.BAT).toBe('#123456');
   });
-  it('keeps planning settings editable and exposes read-only legal information on the main Info page', async () => {
-    fixture.componentInstance.tab.set('planning-template');
+  it('opens settings on Allgemein and saves the goals checkbox independently', async () => {
+    const root = fixture.nativeElement as HTMLElement;
+    await click('Einstellungen');
+    const sections = root.querySelectorAll('nav[aria-label="Einstellungsbereiche"] button');
+    expect(Array.from(sections, (button) => button.textContent.trim())).toEqual([
+      'Allgemein',
+      'Mesozyklen',
+      'Trainingstypen',
+      'MCP',
+    ]);
+    expect(sections[0].getAttribute('aria-pressed')).toBe('true');
+    const checkbox = () =>
+      root.querySelector<HTMLInputElement>('.general-settings-checkbox input')!;
+    expect(checkbox().checked).toBe(true);
+    access.saveUseGoals.mockRejectedValueOnce({ message: 'Speicherfehler' });
+    checkbox().click();
     await render();
-    expect(fixture.nativeElement.querySelectorAll('input[type="color"]')).toHaveLength(12);
+    expect(checkbox().checked).toBe(true);
+    expect(root.querySelector('.planning-template [role="alert"]')?.textContent).toContain(
+      'Speicherfehler',
+    );
+    checkbox().click();
+    await render();
+    expect(access.saveUseGoals).toHaveBeenLastCalledWith(false);
+    expect(access.save).not.toHaveBeenCalled();
+    await click('Mesozyklen');
+    await click('Info');
+    await click('Einstellungen');
+    expect(checkbox().checked).toBe(false);
+  });
+
+  it('keeps phase settings editable in Mesozyklen and legal information on the Info page', async () => {
+    const root = fixture.nativeElement as HTMLElement;
+    await click('Einstellungen');
+    await click('Mesozyklen');
+    expect(root.querySelectorAll('.phase-settings')).toHaveLength(5);
+    expect(root.querySelectorAll('input[type="color"]')).toHaveLength(0);
 
     fixture.componentInstance.tab.set('info');
     await render();
-    const root = fixture.nativeElement as HTMLElement;
     expect(root.textContent).toContain('Ankerzug');
     expect(root.textContent).toContain('Version');
     expect(root.textContent).toContain('Copyright Oliver Manz');
@@ -540,9 +701,9 @@ describe('MVP UI acceptance', () => {
     ).toHaveLength(0);
     expect(root.textContent).toContain('Browser-Vorschau nicht verfügbar');
 
-    fixture.componentInstance.tab.set('planning-template');
-    await render();
-    expect(fixture.nativeElement.querySelectorAll('input[type="color"]')).toHaveLength(12);
+    await click('Einstellungen');
+    await click('Mesozyklen');
+    expect(root.querySelectorAll('.phase-settings')).toHaveLength(5);
   });
   it.each([
     ['Vollständige Projektlizenz', '/licenses/ankerzug/LICENSE'],
@@ -1054,14 +1215,69 @@ describe('MVP UI acceptance', () => {
     const exported = vi.spyOn(planner, 'exportSessionPdf').mockResolvedValue(undefined);
     const landscape = vi.spyOn(planner, 'exportSessionLandscapePdf').mockResolvedValue(undefined);
     await click('PDF A4 Portrait');
-    expect(exported).toHaveBeenCalledWith(cycle, session);
+    expect(exported).toHaveBeenCalledWith(cycle, session, true);
     expect(fixture.nativeElement.textContent).toContain('PDF im Viewer geöffnet.');
     await click('PDF A4 Landscape');
-    expect(landscape).toHaveBeenCalledWith(cycle, session);
+    expect(landscape).toHaveBeenCalledWith(cycle, session, true);
     exported.mockRejectedValueOnce(new Error('Kein Schreibzugriff'));
     await click('PDF A4 Portrait');
     expect(fixture.nativeElement.textContent).toContain('Kein Schreibzugriff');
     expect(fixture.componentInstance.exportingPdf()).toBe(false);
+  });
+  it('hides goals in both editors and exports while preserving them when applying a template', async () => {
+    const app = fixture.componentInstance;
+    const root = fixture.nativeElement as HTMLElement;
+    const workspace = structuredClone(compatibilityBackup.workspace) as Snapshot['workspace'];
+    const goal = 'Sauberen Ankerpunkt finden';
+    workspace.templates[0].contents[0].goals = goal;
+    stored = { revision: 1, workspace };
+    await app.planner.load();
+    const cycle = app.planner.workspace().cycles[0];
+    const template = app.planner.workspace().templates[0];
+    const session = cycle.sessions[0];
+    const goalFields = () =>
+      root.querySelectorAll<HTMLTextAreaElement>('textarea[maxlength="300"]');
+    const goalsCheckbox = () =>
+      root.querySelector<HTMLInputElement>('.general-settings-checkbox input')!;
+
+    await click('Einstellungen');
+    expect(goalsCheckbox().checked).toBe(true);
+    goalsCheckbox().click();
+    await render();
+    expect(access.saveUseGoals).toHaveBeenCalledWith(false);
+    await click('Vorlagen');
+    await click('Bearbeiten');
+    expect(goalFields()).toHaveLength(0);
+    await fill('Inhalte', 'Schussfolge üben');
+
+    app.open(cycle);
+    await click('Trainingseinheiten');
+    root.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!.click();
+    await fill('Vorlage', template.name);
+    await click('Auf 1 Einheiten anwenden');
+    await click('Vorlage übernehmen');
+    expect(session.contents[0]).toMatchObject({ content: 'Schussfolge üben', goals: goal });
+    await click('Öffnen →');
+    expect(goalFields()).toHaveLength(0);
+    await fill('Inhalte', 'Schussfolge gemeinsam üben');
+
+    const portrait = vi.spyOn(app.planner, 'exportSessionPdf').mockResolvedValue(undefined);
+    const landscape = vi
+      .spyOn(app.planner, 'exportSessionLandscapePdf')
+      .mockResolvedValue(undefined);
+    await click('PDF A4 Portrait');
+    await click('PDF A4 Landscape');
+    expect(portrait).toHaveBeenCalledWith(cycle, session, false);
+    expect(landscape).toHaveBeenCalledWith(cycle, session, false);
+    await app.planner.settled();
+    expect(stored.workspace.templates[0].contents[0].goals).toBe(goal);
+    expect(stored.workspace.cycles[0].sessions[0].contents[0].goals).toBe(goal);
+
+    await click('Einstellungen');
+    goalsCheckbox().click();
+    await click('Trainingseinheiten');
+    await click('Öffnen →');
+    expect(goalFields()[0].value).toBe(goal);
   });
   it('previews regeneration, resolves trainer conflicts, confirms removals, and reloads the saved aggregate', async () => {
     const planner = TestBed.inject(PlannerService);
@@ -1133,6 +1349,7 @@ describe('MVP UI acceptance', () => {
     expect(fixture.nativeElement.querySelector('textarea')).toBeNull();
     await fill('Name des Makrozyklus *', 'Hallensaison 2026');
     await fill('Name des Wettkampfs *', 'Landesmeisterschaft Halle');
+    await fill('Wettkampftag *', '2026-12-06');
     await click('Makrozyklus anlegen →');
     await click('Ferien & Sonderzeiträume');
     await click('＋ Zeitraum');
@@ -1310,17 +1527,18 @@ describe('MVP UI acceptance', () => {
     await fill('Name des Makrozyklus *', 'Saison');
     await fill('Name des Wettkampfs *', 'Finale');
     await click('Makrozyklus anlegen →');
-    vi.mocked(window.confirm).mockReturnValue(false);
     await click('Makrozyklus löschen');
+    await click('Abbrechen');
     expect(fixture.componentInstance.planner.workspace().cycles).toHaveLength(1);
-    vi.mocked(window.confirm).mockReturnValue(true);
     await click('Makrozyklus löschen');
+    await click('Bestätigen');
     expect(fixture.componentInstance.planner.workspace().cycles).toHaveLength(0);
   });
   it('edits and reloads two A peaks and post-main compatibility observations without material navigation', async () => {
     await click('Ersten Makrozyklus erstellen →');
     await fill('Name des Makrozyklus *', 'Zwei Höhepunkte');
     await fill('Name des Wettkampfs *', 'Erstes Ziel');
+    await fill('Wettkampftag *', '2026-12-06');
     await fill('Planungsende *', '2026-12-27');
     await click('Makrozyklus anlegen →');
     await click('Wettkämpfe');
@@ -1381,6 +1599,8 @@ describe('MVP UI acceptance', () => {
       });
       access.selectBackup.mockResolvedValue({ kind: 'legacy', contents: text });
       await click('Backup wiederherstellen');
+      expect(restore).not.toHaveBeenCalled();
+      await click('Bestätigen');
       expect(restore).toHaveBeenCalledWith(text);
     },
   );
@@ -1394,13 +1614,13 @@ describe('MVP UI acceptance', () => {
       games: 3,
       pdfs: [{ id: 'attached', filename: 'Anlage.pdf', content: true }],
     });
-    vi.mocked(window.confirm).mockReturnValueOnce(false);
     await click('Backup wiederherstellen');
-    expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringContaining('1 Makrozyklen und 2 Vorlagen sowie 3 Spiele'),
+    expect(fixture.componentInstance.workspaceConfirmation()).toContain(
+      '1 Makrozyklen und 2 Vorlagen sowie 3 Spiele',
     );
     expect(access.readBackupPdf).not.toHaveBeenCalled();
     expect(access.applyZipBackup).not.toHaveBeenCalled();
+    await click('Abbrechen');
     expect(access.discardZipBackup).toHaveBeenCalledWith(42);
   });
 
@@ -1415,6 +1635,7 @@ describe('MVP UI acceptance', () => {
     });
     access.readBackupPdf.mockRejectedValue({ code: 'invalidInput', message: 'PDF beschädigt' });
     await click('Backup wiederherstellen');
+    await click('Bestätigen');
     expect(access.readBackupPdf).toHaveBeenCalledWith(42, 'attached');
     expect(access.discardZipBackup).toHaveBeenCalledWith(42);
     expect(access.applyZipBackup).not.toHaveBeenCalled();
@@ -1433,12 +1654,24 @@ describe('MVP UI acceptance', () => {
     });
     access.applyZipBackup.mockResolvedValue({ revision: 1, workspace });
     await click('Backup wiederherstellen');
+    await click('Bestätigen');
+    await vi.waitFor(() =>
+      expect(fixture.componentInstance.message()).toBe('Backup wiederhergestellt.'),
+    );
     expect(access.applyZipBackup).toHaveBeenCalledWith(42, 0);
     expect(fixture.componentInstance.planner.workspace().cycles[0].name).toBe(
       workspace.cycles[0].name,
     );
-    await vi.waitFor(() =>
-      expect(fixture.componentInstance.message()).toBe('Backup wiederhergestellt.'),
-    );
+  });
+
+  it('only recovers the previous workspace after explicit confirmation', async () => {
+    const recover = vi.spyOn(fixture.componentInstance.planner, 'recover').mockResolvedValue();
+    await click('Stand vor Wiederherstellung');
+    expect(recover).not.toHaveBeenCalled();
+    await click('Abbrechen');
+    expect(recover).not.toHaveBeenCalled();
+    await click('Stand vor Wiederherstellung');
+    await click('Bestätigen');
+    expect(recover).toHaveBeenCalledOnce();
   });
 });

@@ -1,0 +1,388 @@
+@if (operationError()) {
+  <div class="notice danger" role="alert">{{ operationError() }}</div>
+}
+@if (notice()) {
+  <div class="notice" role="status">{{ notice() }}</div>
+}
+
+<div appLibraryView #overviewView="libraryView">
+  <div class="library-overview" [attr.inert]="profile() ? '' : null">
+    <header class="page-heading">
+      <div>
+        <h1>Individualtraining</h1>
+        <p>{{ cycle().name }}</p>
+      </div>
+    </header>
+    <section class="panel" aria-label="Schützen und Individualpläne">
+      @let destination = nextCycle();
+      <div class="actions">
+        <button #addPlan type="button" class="primary" (click)="openProfile(addPlan)">
+          Schützen hinzufügen
+        </button>
+        <button
+          type="button"
+          (click)="confirmTransfer()"
+          [disabled]="!destination || transferring()"
+          [attr.aria-describedby]="destination ? null : 'individual-transfer-requirement'"
+        >
+          Aufgaben in den nächsten Makrozyklus übernehmen
+        </button>
+      </div>
+      @if (!destination) {
+        <p id="individual-transfer-requirement" class="muted transfer-hint">
+          Es gibt keinen Makrozyklus, der am Enddatum dieses Zyklus oder später beginnt.
+        </p>
+      }
+      <div class="individual-list">
+        @for (plan of plans(); track plan.id) {
+          @let dates = summary(plan);
+          <div class="archer-entry">
+            <button
+              type="button"
+              #openPlan
+              class="archer-card"
+              (click)="openProfile(openPlan, plan)"
+            >
+              <strong>{{ plan.name }}</strong>
+              <span>Beginn {{ date(dates.startDate) }}</span>
+              <span>Ende {{ date(dates.endDate) }}</span>
+              <span>{{ dates.pending }} offen oder begonnen</span>
+            </button>
+            <button
+              type="button"
+              class="danger-button"
+              [attr.aria-label]="plan.name + ' löschen'"
+              (click)="confirmPlanDeletion(plan)"
+            >
+              Löschen
+            </button>
+            @if (dates.early || dates.late) {
+              <ul class="warning archer-warnings" [attr.aria-label]="'Warnungen für ' + plan.name">
+                @if (dates.early === 1) {
+                  <li>Eine Aufgabe beginnt vor dem Makrozyklus.</li>
+                } @else if (dates.early > 1) {
+                  <li>{{ dates.early }} Aufgaben beginnen vor dem Makrozyklus.</li>
+                }
+                @if (dates.late === 1) {
+                  <li>Eine Aufgabe endet nach dem Makrozyklus.</li>
+                } @else if (dates.late > 1) {
+                  <li>{{ dates.late }} Aufgaben enden nach dem Makrozyklus.</li>
+                }
+              </ul>
+            }
+          </div>
+        } @empty {
+          <p>Für diesen Makrozyklus sind noch keine Individualpläne vorhanden.</p>
+        }
+      </div>
+    </section>
+  </div>
+
+  @if (profile(); as profile) {
+    <section aria-label="Individualplan" animate.leave="library-editor-leave">
+      <div appLibraryView #tasksView="libraryView">
+        <div class="library-overview" [attr.inert]="task() ? '' : null">
+          <div class="page-heading">
+            <h1 tabindex="-1" data-library-editor-title>
+              {{ selectedPlan()?.name || 'Schützen hinzufügen' }}
+            </h1>
+            <div class="actions">
+              @if (profileError() && selectedPlan()) {
+                <button type="button" (click)="discardProfile()">
+                  Ungültige Eingaben verwerfen
+                </button>
+              } @else {
+                <button type="button" (click)="closeProfile()">← Zurück</button>
+              }
+              @if (selectedPlan(); as plan) {
+                <button
+                  type="button"
+                  (click)="openPdf(plan)"
+                  [disabled]="exporting() || !!profileError()"
+                >
+                  PDF Export
+                </button>
+              }
+            </div>
+          </div>
+
+          <section class="panel" aria-label="Schützendaten">
+            <div class="profile-fields">
+              <label>
+                Name
+                <input
+                  required
+                  [ngModel]="profile.name"
+                  [ngModelOptions]="profileTextOptions"
+                  (ngModelChange)="editProfile({ name: $event })"
+                />
+              </label>
+              <label>
+                Bogenklasse
+                <input
+                  [ngModel]="profile.bowClass"
+                  [ngModelOptions]="profileTextOptions"
+                  (ngModelChange)="editProfile({ bowClass: $event })"
+                />
+              </label>
+              <label>
+                Altersklasse
+                <select
+                  required
+                  [ngModel]="profile.ageClass"
+                  (ngModelChange)="editProfile({ ageClass: $event })"
+                >
+                  <option value="">Altersklasse wählen</option>
+                  @for (ageClass of ageClasses; track ageClass[0]) {
+                    <option [value]="ageClass[0]">{{ ageClass[1] }}</option>
+                  }
+                </select>
+              </label>
+            </div>
+            @if (profileError()) {
+              <p class="error" role="alert">{{ profileError() }}</p>
+            }
+            @if (!selectedPlan()) {
+              <div class="actions profile-actions">
+                <button type="button" class="primary" (click)="saveProfile()">
+                  Schützen anlegen
+                </button>
+              </div>
+            }
+          </section>
+
+          @if (selectedPlan(); as plan) {
+            <section class="panel" aria-label="Aufgaben">
+              <div class="section-heading">
+                <h2>Aufgaben</h2>
+                <button #addTask type="button" class="primary" (click)="openTask(addTask)">
+                  Aufgabe hinzufügen
+                </button>
+              </div>
+              <ol class="individual-list task-list">
+                @for (item of plan.tasks; track item.id; let index = $index) {
+                  <li
+                    class="task-row"
+                    draggable="true"
+                    [class.drop-target]="dropTarget() === item.id"
+                    (dragstart)="startDrag($event, item.id)"
+                    (dragenter)="dragOver($event, item.id)"
+                    (dragover)="dragOver($event, item.id)"
+                    (drop)="drop($event, index)"
+                    (dragend)="endDrag()"
+                  >
+                    <button
+                      type="button"
+                      #openItem
+                      class="task-card"
+                      (click)="openTask(openItem, item)"
+                    >
+                      <span class="task-header">
+                        <strong>{{ item.title }}</strong>
+                        <span>Beginn {{ date(item.startDate) }}</span>
+                        <span>Ende {{ date(item.endDate) }}</span>
+                        <span>Pfeilzahl {{ item.arrowCount ?? '—' }}</span>
+                        <span class="task-type">{{ sessionTypeLabels[item.sessionType] }}</span>
+                      </span>
+                      @if (item.description.trim()) {
+                        <span class="task-description">{{ item.description }}</span>
+                      }
+                      <span class="task-status">{{ statusLabels[item.status] }}</span>
+                    </button>
+                    <div
+                      class="task-actions"
+                      role="group"
+                      [attr.aria-label]="'Aktionen für Aufgabe ' + (index + 1)"
+                    >
+                      <button
+                        type="button"
+                        title="Nach oben verschieben"
+                        [attr.aria-label]="'Aufgabe ' + (index + 1) + ' nach oben verschieben'"
+                        [disabled]="index === 0"
+                        (click)="openItem.focus(); reorder(item.id, index - 1)"
+                      >
+                        <svg aria-hidden="true" viewBox="0 0 24 24">
+                          <path d="M12 19V5m-6 6 6-6 6 6" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        title="Nach unten verschieben"
+                        [attr.aria-label]="'Aufgabe ' + (index + 1) + ' nach unten verschieben'"
+                        [disabled]="index === plan.tasks.length - 1"
+                        (click)="openItem.focus(); reorder(item.id, index + 1)"
+                      >
+                        <svg aria-hidden="true" viewBox="0 0 24 24">
+                          <path d="M12 5v14m-6-6 6 6 6-6" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        class="danger-button"
+                        title="Aufgabe löschen"
+                        [attr.aria-label]="'Aufgabe ' + (index + 1) + ' löschen'"
+                        (click)="confirmTaskDeletion(plan, item)"
+                      >
+                        <svg aria-hidden="true" viewBox="0 0 24 24">
+                          <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+                        </svg>
+                      </button>
+                    </div>
+                  </li>
+                } @empty {
+                  <li>Für diesen Schützen sind noch keine Aufgaben vorhanden.</li>
+                }
+              </ol>
+            </section>
+          }
+        </div>
+
+        @if (task(); as task) {
+          @let editing = taskPersisted();
+          <section class="panel" aria-label="Aufgabendetails" animate.leave="library-editor-leave">
+            <div class="section-heading">
+              <h1 tabindex="-1" data-library-editor-title>
+                {{ editing ? 'Aufgabe bearbeiten' : 'Aufgabe hinzufügen' }}
+              </h1>
+              @if (editing) {
+                <button type="button" (click)="closeTask()">
+                  {{ taskError() ? 'Ungültige Eingaben verwerfen' : '← Zurück' }}
+                </button>
+              }
+            </div>
+            <label class="task-title-field">
+              Titel
+              <input
+                required
+                [ngModel]="task.title"
+                (ngModelChange)="editTask({ title: $event })"
+              />
+            </label>
+            @if (!editing) {
+              <div class="actions task-date-presets" role="group" aria-label="Aufgabendauer">
+                @for (weeks of taskDurationWeeks; track weeks) {
+                  <button type="button" (click)="applyTaskDatePreset(weeks)">+{{ weeks }}W</button>
+                }
+              </div>
+            }
+            <div class="form-grid">
+              <app-date-field
+                label="Beginn"
+                [ngModel]="task.startDate"
+                (ngModelChange)="editTask({ startDate: $event || null })"
+              />
+              <app-date-field
+                label="Ende"
+                [ngModel]="task.endDate"
+                (ngModelChange)="editTask({ endDate: $event || null })"
+              />
+              <label>
+                Pfeilzahl
+                <input
+                  type="number"
+                  min="0"
+                  max="5000"
+                  step="1"
+                  [ngModel]="task.arrowCount"
+                  (input)="editArrowCount($event)"
+                />
+              </label>
+              <label>
+                Einheitentyp
+                <select
+                  required
+                  [ngModel]="task.sessionType"
+                  (ngModelChange)="editTask({ sessionType: $event })"
+                >
+                  <option value="">Einheitentyp wählen</option>
+                  @for (type of sessionTypes; track type) {
+                    <option [value]="type">{{ sessionTypeLabels[type] }}</option>
+                  }
+                </select>
+              </label>
+              <label class="wide">
+                Beschreibung (optional)
+                <textarea
+                  rows="5"
+                  [ngModel]="task.description"
+                  (ngModelChange)="editTask({ description: $event })"
+                ></textarea>
+              </label>
+              <label>
+                Status
+                <select [ngModel]="task.status" (ngModelChange)="editTask({ status: $event })">
+                  @for (status of statuses; track status) {
+                    <option [value]="status">{{ statusLabels[status] }}</option>
+                  }
+                </select>
+              </label>
+            </div>
+            @if (taskError()) {
+              <p class="error" role="alert">{{ taskError() }}</p>
+            }
+            @if (!editing) {
+              <div class="actions task-form-actions">
+                <button type="button" (click)="closeTask()">Abbrechen</button>
+                <button type="button" class="primary" (click)="saveNewTask()">Speichern</button>
+              </div>
+            }
+          </section>
+        }
+      </div>
+    </section>
+  }
+</div>
+
+<dialog
+  #confirmDialog
+  aria-labelledby="individual-confirm-title"
+  aria-describedby="individual-confirm-text"
+  (close)="confirmation.set(null)"
+>
+  <h2 id="individual-confirm-title">{{ confirmation()?.title }}</h2>
+  <p id="individual-confirm-text">{{ confirmation()?.text }}</p>
+  <div class="actions">
+    <button type="button" autofocus (click)="closeConfirmation()">Abbrechen</button>
+    <button type="button" class="primary" (click)="acceptConfirmation()">Okay</button>
+  </div>
+</dialog>
+
+<dialog #pdfDialog aria-labelledby="individual-pdf-title" (close)="pdfOptions.set(null)">
+  <h2 id="individual-pdf-title">PDF Export</h2>
+  @if (pdfOptions(); as options) {
+    <div class="form-grid">
+      <app-date-field
+        label="Von"
+        [ngModel]="options.startDate"
+        (ngModelChange)="options.startDate = $event || null"
+      />
+      <app-date-field
+        label="Bis"
+        [ngModel]="options.endDate"
+        (ngModelChange)="options.endDate = $event || null"
+      />
+    </div>
+    <fieldset class="pdf-filters">
+      <legend>Aufgaben drucken</legend>
+      <label>
+        <input type="checkbox" [(ngModel)]="options.includeUndated" />
+        Nicht terminierte Aufgaben
+      </label>
+      <label><input type="checkbox" [(ngModel)]="options.statuses.open" /> Offene Aufgaben</label>
+      <label
+        ><input type="checkbox" [(ngModel)]="options.statuses.started" /> Begonnene Aufgaben</label
+      >
+      <label
+        ><input type="checkbox" [(ngModel)]="options.statuses.completed" /> Abgeschlossene
+        Aufgaben</label
+      >
+    </fieldset>
+  }
+  @if (pdfError()) {
+    <p class="error" role="alert">{{ pdfError() }}</p>
+  }
+  <div class="actions">
+    <button type="button" autofocus (click)="closePdf()">Abbrechen</button>
+    <button type="button" class="primary" (click)="exportPdf()">Okay</button>
+  </div>
+</dialog>

@@ -41,6 +41,9 @@ describe('A4 training session PDF', () => {
   });
   it('creates a landscape A4 lesson-plan table with block notes', () => {
     const { cycle, session } = sample();
+    session.startTime = '16:30';
+    session.contents[0].durationMinutes = 60;
+    session.contents[1].durationMinutes = 30;
     session.contents[0].subcategory = 'Vormachen, nachmachen';
     session.contents[0].notes = 'In Paaren arbeiten';
     const doc = createSessionLandscapePdf(cycle, session);
@@ -63,6 +66,13 @@ describe('A4 training session PDF', () => {
       expect(values).not.toContain(omitted);
     expect(values).toContain('In Paaren');
     expect(values).toContain('arbeiten');
+    expect(text.mock.calls.filter(([, x]) => x === 39.5).map(([value]) => value)).toEqual([
+      'ZEIT',
+      '16:30-17:30',
+      '60 (60) min',
+      '17:30-18:00',
+      '30 (90) min',
+    ]);
     expect(sessionLandscapePdfFilename(session)).toContain('-A4-Landscape.pdf');
   });
   it('uses ordered durations rather than stale offsets and keeps all plan text', () => {
@@ -81,6 +91,44 @@ describe('A4 training session PDF', () => {
     expect(values).toContain('2. Pause');
     expect(values).toContain('Inhaltsdauer: 55 min');
     expect(values).not.toContain('999');
+  });
+  it.each([
+    ['portrait', createSessionPdf, renderSessionPdf, 'Ziele: Schussroutine'],
+    ['landscape', createSessionLandscapePdf, renderSessionLandscapePdf, 'Schussroutine'],
+  ] as const)(
+    'omits hidden goals from the %s PDF and its glyph validation',
+    (_format, create, render, goalText) => {
+      const { cycle, session } = sample();
+      session.contents[0].goals = 'Schussroutine';
+      const doc = create(cycle, session, [], false);
+      const text = vi.spyOn(doc, 'text');
+      render(doc, cycle, session, [], false);
+      const values = () => text.mock.calls.map(([value]) => value);
+      expect(values()).not.toContain(goalText);
+      expect(values()).not.toContain('ZIEL');
+      expect(values()).toContain('Aufwärmen');
+      text.mockClear();
+      render(doc, cycle, session);
+      expect(values()).toContain(goalText);
+
+      session.contents[0].goals = '🎯';
+      expect(() => create(cycle, session)).toThrow('nicht unterstützt');
+      expect(() => create(cycle, session, [], false)).not.toThrow();
+      expect(session.contents[0].goals).toBe('🎯');
+    },
+  );
+  it('gives the landscape content column the full goal-column width, including on an empty plan', () => {
+    const { cycle, session } = sample();
+    const doc = createSessionLandscapePdf(cycle, session, [], false);
+    const rect = vi.spyOn(doc, 'rect');
+    const text = vi.spyOn(doc, 'text');
+    renderSessionLandscapePdf(doc, cycle, session, [], false);
+    expect(rect.mock.calls.filter(([x, , width]) => x === 61 && width === 144)).toHaveLength(3);
+    expect(rect.mock.calls.some(([, , width]) => width === 46)).toBe(false);
+    expect(text).toHaveBeenCalledWith('INHALT', 62.5, 30);
+    session.contents = [];
+    renderSessionLandscapePdf(doc, cycle, session, [], false);
+    expect(text).toHaveBeenCalledWith('Noch keine Trainingsinhalte geplant.', 62.5, 40);
   });
   it('omits type, status and training areas from the exported plan', () => {
     const { cycle, session } = sample();

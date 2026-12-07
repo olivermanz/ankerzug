@@ -51,13 +51,16 @@ pub fn parse_package(contents: &str) -> Result<MacroCyclePackage> {
     let package: MacroCyclePackage = serde_json::from_value(value)
         .map_err(|e| invalid(&format!("Ungültiges Makrozyklus-Paket: {e}")))?;
     if package.kind != "ankerzug-macrocycle"
-        || ![1, 2].contains(&package.format_version)
+        || ![1, 2, 3].contains(&package.format_version)
         || package.data_version != 2
     {
         return Err(invalid("Nicht unterstützte Makrozyklus-Paketversion."));
     }
     if package.format_version == 1 && !package.games.is_empty() {
         return Err(invalid("Spieldaten erfordern Paketformat 2."));
+    }
+    if package.format_version < 3 && !package.cycle.individual_plans.is_empty() {
+        return Err(invalid("Individualtraining erfordert Paketformat 3."));
     }
     let workspace = Workspace {
         games: package.games.clone(),
@@ -474,6 +477,61 @@ mod tests {
         invalid["cycle"]["mainCompetitionId"] = serde_json::json!("missing");
         assert!(parse_package(&invalid.to_string()).is_err());
         assert!(parse_package("{bad").is_err());
+    }
+
+    #[test]
+    fn macrocycle_package_v3_round_trips_individual_training() {
+        let mut value = package();
+        value["cycle"]["individualPlans"] =
+            serde_json::to_value(crate::individual_training::fixture_plans()).unwrap();
+        for older in [1, 2] {
+            value["formatVersion"] = older.into();
+            assert!(parse_package(&value.to_string()).is_err());
+        }
+        value["formatVersion"] = 3.into();
+        let result = serde_json::to_value(parse_package(&value.to_string()).unwrap()).unwrap();
+        assert_eq!(
+            result["cycle"]["individualPlans"],
+            value["cycle"]["individualPlans"]
+        );
+        let mut legacy = value.clone();
+        legacy["cycle"]["individualPlans"][0]["tasks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("title");
+        let legacy = parse_package(&legacy.to_string()).unwrap();
+        assert_eq!(
+            legacy.cycle.individual_plans[0].tasks[0].title,
+            crate::models::DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE
+        );
+        let mut no_description = value.clone();
+        no_description["cycle"]["individualPlans"][0]["tasks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("description");
+        let no_description = parse_package(&no_description.to_string()).unwrap();
+        assert!(
+            no_description.cycle.individual_plans[0].tasks[0]
+                .description
+                .is_empty()
+        );
+
+        for (path, invalid) in [
+            ("/cycle/individualPlans/0/ageClass", "invalid".into()),
+            (
+                "/cycle/individualPlans/0/tasks/0/sessionType",
+                "training".into(),
+            ),
+            ("/cycle/individualPlans/0/tasks/0/status", "planned".into()),
+            (
+                "/cycle/individualPlans/0/tasks/0/arrowCount",
+                serde_json::json!(0.5),
+            ),
+        ] {
+            let mut malformed = value.clone();
+            *malformed.pointer_mut(path).unwrap() = invalid;
+            assert!(parse_package(&malformed.to_string()).is_err());
+        }
     }
     #[test]
     fn legacy_package_discards_retired_material_fields_but_keeps_block_material() {

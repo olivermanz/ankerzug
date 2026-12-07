@@ -5,25 +5,26 @@ import { GamesComponent } from './games/games.component';
 import { TemplatesComponent } from './templates/templates.component';
 import { ExportsComponent } from './exports/exports.component';
 import { InfoComponent } from './info/info.component';
+import { IndividualTrainingComponent } from './individual-training/individual-training.component';
+import { individualTrainingContent } from './individual-training/individual-training';
 import { McpSettingsComponent } from './mcp/mcp-settings.component';
 import { McpService } from './mcp/mcp.service';
+import { DataAccessService } from './data-access.service';
 import {
   Component,
+  ElementRef,
   HostListener,
   inject,
   OnInit,
   signal,
   ChangeDetectionStrategy,
+  viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DateFieldComponent } from './shared/date-field.component';
 import {
-  CATEGORIES,
-  contentTypeLabel,
   OTHER_CONTENT_TYPE,
   MESOCYCLE_COLORS,
-  SELECTABLE_SESSION_TYPES,
-  SESSION_TYPE_LABELS,
   mainCompetition,
   SpecialPeriod,
   Content,
@@ -43,7 +44,6 @@ import {
   cycleWarnings,
   formatOffset,
   dayCount,
-  newCycle,
   detailedWarnings,
   ManualSessionDraft,
   manualSessionDraft,
@@ -82,6 +82,7 @@ import {
     PlanningViewsComponent,
     ExportsComponent,
     InfoComponent,
+    IndividualTrainingComponent,
     McpSettingsComponent,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -98,7 +99,53 @@ export class AppComponent implements OnInit {
   readonly gameForms = gameForms;
   readonly planner = inject(PlannerService);
   private readonly mcp = inject(McpService);
-  readonly settingsSection = signal<'planning' | 'mcp'>('planning');
+  private readonly dataAccess = inject(DataAccessService);
+  readonly settingsSection = signal<'general' | 'mesocycles' | 'training-types' | 'mcp'>('general');
+  protected readonly useGoals = signal<boolean | null>(null);
+  protected readonly useGoalsBusy = signal(false);
+  protected readonly useGoalsError = signal('');
+
+  protected openSettings(): void {
+    this.settingsSection.set('general');
+    this.tab.set('planning-template');
+    this.selectedSession.set(null);
+    void this.loadUseGoals();
+  }
+
+  protected async loadUseGoals(): Promise<void> {
+    if (this.useGoals() !== null || this.useGoalsBusy()) return;
+    this.useGoalsBusy.set(true);
+    this.useGoalsError.set('');
+    try {
+      this.useGoals.set(await this.dataAccess.loadUseGoals());
+    } catch (error) {
+      this.useGoalsError.set(
+        (error as Error).message || 'Die Einstellung konnte nicht geladen werden.',
+      );
+    } finally {
+      this.useGoalsBusy.set(false);
+    }
+  }
+
+  protected async saveUseGoals(checkbox: HTMLInputElement): Promise<void> {
+    const previous = this.useGoals();
+    if (previous === null || this.useGoalsBusy()) return;
+    const useGoals = checkbox.checked;
+    this.useGoalsBusy.set(true);
+    this.useGoalsError.set('');
+    try {
+      await this.dataAccess.saveUseGoals(useGoals);
+      this.useGoals.set(useGoals);
+    } catch (error) {
+      checkbox.checked = previous;
+      this.useGoalsError.set(
+        (error as Error).message || 'Die Einstellung konnte nicht gespeichert werden.',
+      );
+    } finally {
+      this.useGoalsBusy.set(false);
+    }
+  }
+
   readonly appVersion = signal('In der Browser-Vorschau nicht verfügbar');
   readonly exportingPdf = signal(false);
   readonly creatingBackup = signal(false);
@@ -108,7 +155,7 @@ export class AppComponent implements OnInit {
     this.exportingPdf.set(true);
     this.message.set('');
     try {
-      await this.planner.exportSessionPdf(cycle, session);
+      await this.planner.exportSessionPdf(cycle, session, this.useGoals() === true);
       this.message.set('PDF im Viewer geöffnet.');
     } catch (error) {
       this.message.set((error as Error).message || 'PDF konnte nicht exportiert werden.');
@@ -121,7 +168,7 @@ export class AppComponent implements OnInit {
     this.exportingPdf.set(true);
     this.message.set('');
     try {
-      await this.planner.exportSessionLandscapePdf(cycle, session);
+      await this.planner.exportSessionLandscapePdf(cycle, session, this.useGoals() === true);
       this.message.set('PDF im Viewer geöffnet.');
     } catch (error) {
       this.message.set((error as Error).message || 'PDF konnte nicht exportiert werden.');
@@ -141,9 +188,15 @@ export class AppComponent implements OnInit {
   }
   readonly policies = Object.entries(POLICIES);
   readonly periodTypes = Object.entries(PERIOD_TYPES);
-  readonly categories = CATEGORIES;
-  readonly contentTypeLabel = contentTypeLabel;
-  readonly contentComposition = contentComposition;
+  get categories() {
+    return this.planner.contentCategories();
+  }
+  contentTypeLabel(category: string): string {
+    return this.planner.contentTypeLabel(category);
+  }
+  contentComposition(contents: readonly Content[]) {
+    return contentComposition(contents, this.sessionTypes);
+  }
   readonly highlightedContentType = signal<ContentCompositionType | null>(null);
   contentTypeColor(type: ContentCompositionType): string {
     return type === OTHER_CONTENT_TYPE
@@ -151,8 +204,12 @@ export class AppComponent implements OnInit {
       : this.planner.workspace().sessionTypeColors![type];
   }
   readonly detailedWarnings = detailedWarnings;
-  readonly sessionTypeLabels = SESSION_TYPE_LABELS;
-  readonly mesocycleCompositions = mesocycleCompositions;
+  get sessionTypeLabels() {
+    return this.planner.sessionTypeLabels();
+  }
+  mesocycleCompositions(cycle: MacroCycle) {
+    return mesocycleCompositions(cycle, this.sessionTypes);
+  }
   readonly highlightedSessionType = signal<SessionType | null>(null);
   configureReduction(c: MacroCycle, p: SpecialPeriod, enabled: boolean): void {
     p.retainedSlotIds = enabled ? c.slots.map((s) => s.id) : null;
@@ -170,7 +227,9 @@ export class AppComponent implements OnInit {
     mainCompetition(c).date = value;
     this.targetDateChanged(c, previous);
   }
-  readonly sessionTypes = SELECTABLE_SESSION_TYPES;
+  get sessionTypes() {
+    return this.planner.sessionTypes();
+  }
   readonly mainCompetition = mainCompetition;
   readonly previousSession = previousSession;
   contentPreview = signal<ContentPreview | null>(null);
@@ -355,6 +414,9 @@ export class AppComponent implements OnInit {
   targetId = '';
   templateName = '';
   message = signal('');
+  readonly workspaceConfirmation = signal<string | null>(null);
+  private readonly workspaceDialog =
+    viewChild.required<ElementRef<HTMLDialogElement>>('workspaceDialog');
   readonly nav = [
     ['overview', 'Übersicht'],
     ['calendar', 'Kalender'],
@@ -363,8 +425,10 @@ export class AppComponent implements OnInit {
     ['periods', 'Ferien & Sonderzeiträume'],
     ['slots', 'Trainingsslots'],
     ['sessions', 'Trainingseinheiten'],
+    ['individual-training', 'Individualtraining'],
   ];
   ngOnInit(): void {
+    void this.loadUseGoals();
     void this.planner.load();
     void this.mcp.attach();
     void this.protectNativeClose();
@@ -438,7 +502,7 @@ export class AppComponent implements OnInit {
     this.timeline.set(null);
     this.timelinePhaseId = '';
     this.regeneration.set(null);
-    this.draft.set(newCycle(this.planner.workspace().planningTemplate));
+    this.draft.set(this.planner.newCycleDraft());
     this.selectedId.set(null);
     this.tab.set('overview');
     this.message.set('');
@@ -455,9 +519,15 @@ export class AppComponent implements OnInit {
       this.message.set((e as Error).message);
     }
   }
-  deleteCycle(): void {
+  async deleteCycle(): Promise<void> {
     const c = this.cycle();
-    if (!c || !confirm(`„${c.name}“ mit allen zugehörigen Phasen, Slots und Einheiten löschen?`))
+    if (!c) return;
+    const records = c.individualPlans?.length
+      ? 'Phasen, Slots, Einheiten und Individualplänen samt Aufgaben'
+      : 'Phasen, Slots und Einheiten';
+    if (
+      !(await this.confirmWorkspaceChange(`„${c.name}“ mit allen zugehörigen ${records} löschen?`))
+    )
       return;
     this.planner.deleteCycle(c);
     this.selectedId.set(null);
@@ -672,6 +742,16 @@ export class AppComponent implements OnInit {
     this.planner.sessionChanged(s, true);
     this.preview.set(null);
   }
+  appendIndividualTraining(cycle: MacroCycle, session: Session, block: Content): void {
+    const text = individualTrainingContent(cycle);
+    if (!text) {
+      this.message.set('Für diesen Makrozyklus gibt es keine offenen oder begonnenen Aufgaben.');
+      return;
+    }
+    block.content = [block.content, text].filter(Boolean).join('\n\n');
+    this.contentChanged(session);
+    this.message.set('');
+  }
   addContent(s: Session): void {
     this.planner.addContent(s);
   }
@@ -757,7 +837,7 @@ export class AppComponent implements OnInit {
     this.restoringBackup.set(true);
     try {
       const restored = await this.planner.restoreSelected(({ cycles, templates, games }) =>
-        confirm(
+        this.confirmWorkspaceChange(
           `Alle aktuellen Pläne, Vorlagen und Spiele durch ${cycles} Makrozyklen und ${templates} Vorlagen sowie ${games} Spiele aus dem Backup ersetzen? Der bisherige Stand wird als Wiederherstellungskopie gesichert.`,
         ),
       );
@@ -778,9 +858,9 @@ export class AppComponent implements OnInit {
   }
   async recover(): Promise<void> {
     if (
-      !confirm(
+      !(await this.confirmWorkspaceChange(
         'Den Stand vor der letzten Backup-Wiederherstellung wiederherstellen? Der aktuelle Stand wird als Wiederherstellungskopie gesichert.',
-      )
+      ))
     )
       return;
     try {
@@ -792,6 +872,22 @@ export class AppComponent implements OnInit {
       this.message.set('Vorheriger Stand wiederhergestellt.');
     } catch (e) {
       this.message.set((e as Error).message);
+    }
+  }
+  private async confirmWorkspaceChange(message: string): Promise<boolean> {
+    const dialog = this.workspaceDialog().nativeElement;
+    if (dialog.open) return false;
+    dialog.returnValue = '';
+    this.workspaceConfirmation.set(message);
+    try {
+      dialog.showModal();
+      return await new Promise<boolean>((resolve) => {
+        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), {
+          once: true,
+        });
+      });
+    } finally {
+      this.workspaceConfirmation.set(null);
     }
   }
   async reload(): Promise<void> {

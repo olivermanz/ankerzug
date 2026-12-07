@@ -1,3 +1,5 @@
+import sessionTypeSeed from './session-types.json';
+
 export const MESOCYCLE_COLORS = {
   grey: 'Grau',
   lightGreen: 'Hellgrün',
@@ -143,6 +145,41 @@ export interface RegenerationPreview {
   source: string;
   rows: RegenerationRow[];
 }
+export const INDIVIDUAL_TRAINING_AGE_CLASS_LABELS = {
+  schuelerC: 'Schüler C',
+  schuelerB: 'Schüler B',
+  schuelerA: 'Schüler A',
+  jugend: 'Jugend',
+  junioren: 'Junioren',
+  schuetze: 'Schütze',
+  master: 'Master',
+  senior: 'Senior',
+} as const;
+export const INDIVIDUAL_TRAINING_STATUS_LABELS = {
+  open: 'Offen',
+  started: 'Begonnen',
+  completed: 'Abgeschlossen',
+} as const;
+export type IndividualTrainingAgeClass = keyof typeof INDIVIDUAL_TRAINING_AGE_CLASS_LABELS;
+export type IndividualTrainingStatus = keyof typeof INDIVIDUAL_TRAINING_STATUS_LABELS;
+export const DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE = 'Aufgabe';
+export interface IndividualTrainingTask {
+  id: string;
+  title: string;
+  startDate: string | null;
+  endDate: string | null;
+  arrowCount: number | null;
+  description: string;
+  sessionType: SessionType;
+  status: IndividualTrainingStatus;
+}
+export interface IndividualTrainingPlan {
+  id: string;
+  name: string;
+  bowClass: string;
+  ageClass: IndividualTrainingAgeClass;
+  tasks: IndividualTrainingTask[];
+}
 export interface MacroCycle {
   id: string;
   name: string;
@@ -166,6 +203,7 @@ export interface MacroCycle {
   slots: TrainingSlot[];
   sessions: Session[];
   exclusions: string[];
+  individualPlans?: IndividualTrainingPlan[];
 }
 export interface Template {
   sessionType: SessionType;
@@ -205,6 +243,7 @@ export interface Workspace {
   sessionTypeColors?: SessionTypeColors;
 }
 export interface Snapshot {
+  sessionTypes?: SessionTypeDefinition[];
   revision: number;
   workspace: Workspace;
 }
@@ -295,51 +334,27 @@ export const AREAS = [
   'DIAGNOSTIK',
 ] as const;
 export type Area = (typeof AREAS)[number];
-export const SESSION_TYPES = [
-  'BAT',
-  'ET',
-  'LK',
-  'BAT-WE',
-  'ZPT',
-  'KNT',
-  'KT',
-  'AT',
-  'MT',
-  'M-T',
-  'GT',
-  'KAT',
-] as const;
-export type SessionType = (typeof SESSION_TYPES)[number];
-export const OTHER_CONTENT_TYPE = 'Sonstiges';
-export const CATEGORIES: readonly string[] = [
-  ...SESSION_TYPES,
-  'Aufwärmen',
-  'Einschießen',
-  'Cool-down',
-  'Spiel',
-  'Pause',
-  OTHER_CONTENT_TYPE,
-];
-export const SELECTABLE_SESSION_TYPES = SESSION_TYPES;
-export type SessionTypeColors = Record<SessionType, string>;
-export const DEFAULT_SESSION_TYPE_COLORS: SessionTypeColors = {
-  BAT: '#155fa0',
-  ET: '#2f80c3',
-  LK: '#c62828',
-  'BAT-WE': '#5c6bc0',
-  ZPT: '#d04a76',
-  KNT: '#d98928',
-  KT: '#4f9c55',
-  AT: '#6aa84f',
-  MT: '#7b61a8',
-  'M-T': '#777d84',
-  GT: '#7cb9e8',
-  KAT: '#c65b32',
-};
-export function defaultSessionTypeColors(): SessionTypeColors {
-  return { ...DEFAULT_SESSION_TYPE_COLORS };
+export interface SessionTypeDefinition {
+  id: string;
+  code: SessionType;
+  name: string;
+  color: string;
+  scope: 'sessionAndContent' | 'contentOnly';
 }
-/** Supplies compatibility defaults only when the complete persisted map is absent. */
+
+export type SessionType = string;
+// JSON imports widen string literals, so select the scope union at this boundary.
+export const DEFAULT_CATEGORY_CATALOG = sessionTypeSeed as readonly SessionTypeDefinition[];
+export const DEFAULT_SESSION_TYPES = DEFAULT_CATEGORY_CATALOG.filter(
+  ({ scope }) => scope === 'sessionAndContent',
+);
+export const SESSION_TYPES = DEFAULT_SESSION_TYPES.map(({ code }) => code);
+export const OTHER_CONTENT_TYPE = 'Sonstiges';
+export type SessionTypeColors = Record<SessionType, string>;
+
+export function defaultSessionTypeColors(): SessionTypeColors {
+  return Object.fromEntries(DEFAULT_SESSION_TYPES.map(({ code, color }) => [code, color]));
+}
 export function normalizeSessionTypeColors(value: unknown): SessionTypeColors {
   return value && typeof value === 'object'
     ? (value as SessionTypeColors)
@@ -534,23 +549,10 @@ export function normalizePlanning(value: unknown): PlanningConfiguration {
   return planning;
 }
 
-export const SESSION_TYPE_LABELS: Record<SessionType, string> = {
-  BAT: 'BAT · Bewegungsablauftraining',
-  ET: 'ET · Elementetraining',
-  LK: 'LK · Leistungskontrolle',
-  'BAT-WE': 'BAT-WE · Bewegungsablauftraining Wettkampfentfernung',
-  ZPT: 'ZPT · Zielpunkttraining',
-  KNT: 'KNT · Spezifische Kondition',
-  KT: 'KT · Koordinationstraining',
-  AT: 'AT · Athletiktraining',
-  MT: 'MT · Mentaltraining',
-  'M-T': 'M-T · Material/Tuning',
-  GT: 'GT · Grundlagentraining',
-  KAT: 'KAT · Kraftausdauertraining',
-};
-
-export function contentTypeLabel(category: string): string {
-  return Object.prototype.hasOwnProperty.call(SESSION_TYPE_LABELS, category)
-    ? SESSION_TYPE_LABELS[category as SessionType]
-    : category;
+export function sessionTypeLabels(
+  types: readonly SessionTypeDefinition[],
+): Record<SessionType, string> {
+  return Object.fromEntries(types.map(({ code, name }) => [code, `${code} · ${name}`]));
 }
+
+export const SESSION_TYPE_LABELS = sessionTypeLabels(DEFAULT_SESSION_TYPES);

@@ -1,15 +1,8 @@
 import { ContentAttachmentComponent } from '../attachments/content-attachment.component';
-import { Component, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, computed, inject, input, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { gameForms } from '../games/games';
-import {
-  CATEGORIES,
-  Content,
-  contentTypeLabel,
-  SELECTABLE_SESSION_TYPES,
-  SESSION_TYPE_LABELS,
-  Template,
-} from '../models';
+import { Content, Template } from '../models';
 import { PlannerService } from '../planner.service';
 import { formatOffset, newTemplate } from '../planning';
 import { LibraryViewDirective } from '../shared/library-view.directive';
@@ -20,6 +13,7 @@ import { LibraryViewDirective } from '../shared/library-view.directive';
   templateUrl: './templates.component.html',
 })
 export class TemplatesComponent {
+  readonly useGoals = input.required<boolean>();
   readonly planner = inject(PlannerService);
   readonly draft = signal<Template | null>(null);
   readonly error = signal('');
@@ -31,10 +25,18 @@ export class TemplatesComponent {
       this.planner.workspace().templates.find((t) => t.id === this.selectedId()) ??
       null,
   );
-  readonly categories = CATEGORIES;
-  readonly contentTypeLabel = contentTypeLabel;
-  readonly sessionTypes = SELECTABLE_SESSION_TYPES;
-  readonly sessionTypeLabels = SESSION_TYPE_LABELS;
+  get categories() {
+    return this.planner.contentCategories();
+  }
+  contentTypeLabel(category: string): string {
+    return this.planner.contentTypeLabel(category);
+  }
+  get sessionTypes() {
+    return this.planner.sessionTypes();
+  }
+  get sessionTypeLabels() {
+    return this.planner.sessionTypeLabels();
+  }
   readonly gameForms = gameForms;
   readonly offset = formatOffset;
 

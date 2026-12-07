@@ -10,22 +10,21 @@ Ankerzug is a local desktop application built with Angular, Rust, and Tauri for 
 - Rust mappers translate between persistence models and business models.
 - SQLite with bundled rusqlite stores versioned workspace aggregates; see the implementation contract below.
 
-## Shared group-planning scope — 2026-10-07
+## Group and individual planning scope
 
-The target business model describes a shared group plan. Load profiles, arrow
-quantities, durations and free-text descriptions are planned instructions.
-Individual measurements,
+The business model describes a shared group plan and, within each macrocycle,
+optional plans for named archers. Load profiles, arrow quantities, durations and
+free-text descriptions are planned instructions. Individual measurements,
 performance/results evaluation, goal-achievement tracking and measured-load
-recommendations are outside scope. Session status describes the group appointment,
-not individual participation. Material scope is planned topics/shared equipment.
+recommendations are outside scope. Group session status describes the group
+appointment. Individual task status describes progress on a planned assignment.
+Material scope is planned topics/shared equipment.
 
 The weekly comparison and structured-goal UI has been removed. The strict v2
 serialization contract remains unchanged. Superseded fields and protection
 behavior are retained
 as compatibility details until a safe code adaptation. Preserve existing stored
-values, backups and recovery; do not remove fields from payloads merely because
-they are no longer product requirements. Future views and summaries use only the
-shared plan. Historic implementation records do not define the corrected target.
+values, backups and recovery. Group views and summaries use the shared plan.
 
 ## Retired weekly comparison and structured-goal features — 2026-10-07
 
@@ -198,10 +197,35 @@ Mesocycles store a `color` enum (`grey`, `lightGreen`, `darkGreen`, `blue`,
 conversion to `grey`, while rejecting unknown or null colors. No schema or backup
 version change is needed for this additive field. The editor displays German
 labels and uses the selected color for the card marker.
-The workspace also stores one complete hexadecimal `sessionTypeColors` map for all
-canonical session types. It is independent of mesocycle card/calendar colors;
-missing maps from older documents receive the default palette, while present
-incomplete, unknown, or malformed maps are rejected atomically.
+SQLite stores the category catalog in `session_types` with a UUID primary
+key, unique code, name, hexadecimal color and scope. The shared
+[`session-types.json`](src/app/session-types.json) defines the built-in entries
+and fixed UUIDs. Rust seeds an empty catalog in one transaction. Schema v10
+moved the live workspace palette into the catalog without changing workspace
+revisions. Schema v11 adds the content-only entries to existing catalogs.
+Entries with `sessionAndContent` scope are selectable as session focuses and
+block categories. Entries with `contentOnly` scope are selectable as block
+categories. Angular receives the catalog through the workspace snapshot.
+The **Trainingstypen** settings expose one color picker per session focus.
+Changed colors are saved in the same transaction as the workspace revision.
+
+Schema v11 backfills `content_category_refs.fk_category` as a SQLite foreign
+key to `session_types.id`. A row is keyed by owner kind, owner ID and block ID,
+so session blocks, template blocks and generation baseline blocks keep
+separate references. The migration applies the existing legacy category
+normalization before resolving codes. Empty values and unrecognized legacy
+values retain their original text and have a null reference. The live document
+keeps `category` during the transition. Rust checks the correspondence on read
+and saves the references atomically with the workspace, including on restore.
+Recovery snapshots retain their portable text categories and recreate the
+references when restored.
+
+Session types in plans and categories in exchange files keep their code
+representation. Backups and recovery snapshots keep a complete
+`sessionTypeColors` map for compatibility. Missing maps in older backups
+receive the built-in palette. Present incomplete or invalid maps are rejected.
+**Mesozyklen** contains the shared phase template and its warning
+parameters.
 Completion is the `completed` status; no separate completion boolean exists.
 
 `PlannerService` owns business operations and serialized autosave; `planning.ts`
@@ -210,7 +234,7 @@ and preview state. DataAccessService wraps only explicit typed IPC operations.
 Errors have `code` (`invalidInput`, `conflict`, `storage`, `invalidStoredValue`) and
 `message`. Deserialization errors from Tauri are normalized as transport failures.
 
-The current SQLite schema is `user_version=7`; business documents remain version 2.
+The current SQLite schema is `user_version=11`. Business documents remain version 2.
 Backup container versions are independent. In the original SQLite `user_version=2` layout, the private
 `StoredDocument` validates schema, safe integer revision and business payload.
 A version-1 upgrade validates and converts every live and recovery document before
@@ -282,6 +306,62 @@ the prior BLOBs directly and stores the previous workspace metadata separately.
 Existing recovery rows retain their inline JSON bytes and remain readable.
 `recover_previous` restores the latest copy and saves the current state for
 recovery in turn. Any failed restore rolls back workspace and recovery together.
+
+## Individual training plans
+
+Each macrocycle may contain an ordered `individualPlans` collection. An archer
+plan has a string ID, a name unique within its macrocycle after trimming, a
+bow class of up to 120 Unicode characters, and one of the eight supported age
+classes. Names are matched case-sensitively. Tasks have their own IDs, use the
+existing session types, and carry a required title of up to 120 Unicode
+characters, an optional description, optional start and end dates, and an
+optional integer planned arrow count from 0 to 5000. The description uses the
+existing text field, with an empty string for omitted descriptions. The
+task status is `open`, `started`, or `completed`, with new tasks defaulting
+to `open`. Task order follows the array, independently of dates. The overview
+derives date spans, active task counts, and warnings for dates outside the
+macrocycle. A task may have either date independently. If both are supplied,
+the start must be on or before the end.
+In the add-task view, the one-, two-, and four-week presets fill both dates.
+The start is the end date of the last task with an end date in the archer's
+list order, or the macrocycle start if no task has an end date. The end is
+7, 14, or 28 calendar days after that start.
+New tasks stay in the form until the trainer selects **Speichern**. Cancelling
+discards the draft. Existing tasks continue to save valid changes as they are made.
+The task list and individual training PDF use the task title. New tasks and
+tasks loaded from older data without a title default to **Aufgabe**.
+The session content editor can append individual training tasks to a content
+block. It uses the first open or started task in each archer's list for the
+current macrocycle and lists the archers alphabetically. Each entry contains the
+archer's name, task title and description on separate lines, with a blank line
+between entries.
+
+SQLite schema v8 adds private archer-plan and task tables. Rust hydrates the
+workspace from a consistent read, maps array order to stored ordinals, and uses
+the existing revision-checked transaction for writes. The live document holds
+non-default titles by task ID, leaving the v8 table layout unchanged. Backup and recovery
+serialize the complete business workspace, including the task order. Older
+workspaces and backups with an absent collection load as empty. Macrocycle
+packages containing archer plans use format 3, with versions 1 and 2 still
+supported for their original content. Imports assign fresh archer-plan and
+task IDs alongside the other imported IDs. The ZIP container and business
+data versions stay at 3 and 2 respectively.
+
+Angular selects the next cycle by the earliest start on or after the
+source cycle's end date. On confirmation, it moves open and started tasks as a
+single workspace write. Tasks retain their IDs, dates, and relative order.
+The destination profile wins a same-name match, and its existing tasks come
+before the moved tasks. The source retains its profiles and completed tasks.
+
+The dedicated A4 portrait PDF includes the archer's name and ordered tasks.
+Below each task title, the session type is left-aligned and the dates and arrow
+count are right-aligned on the same row. The description is followed by four
+unlabelled writing lines. The date bounds default to the
+earliest known start and latest known end among open or started tasks. Filtering
+uses inclusive overlap. A task with one date uses that date for both endpoints.
+Tasks with neither date follow the undated checkbox. The default status selection
+includes open and started tasks. The export waits for successful persistence and
+opens the existing PDF viewer. Group-readable exports use the shared plan.
 
 ## MVP planning policy
 
@@ -387,8 +467,15 @@ recovery in turn. Any failed restore rolls back workspace and recovery together.
   sessions; append shifts offsets by the last block's end and extends duration to
   cover the appended template. Replace/append/empty targets are previewed as a
   table showing targets, block counts and duration changes; replacements require confirmation.
+  The session editor warns about gaps and overlaps between blocks. Blocks can
+  extend beyond the session's planned duration without a warning.
 
 ## Date-field presentation
+
+New macrocycle drafts start on the latest end date in the workspace when a
+macrocycle already exists. The draft's planning end and main competition date
+both default to six calendar months after the start, using the last day of the
+target month when needed. The draft dates remain editable.
 
 All nine planning date fields use the shared standalone `DateFieldComponent`,
 implemented with Angular, HTML and CSS. Its ControlValueAccessor displays German
@@ -494,6 +581,8 @@ snapshot and loads the A4 renderer on demand. The renderer owns text wrapping,
 ordered block timings and pagination; it never changes stored offsets or planning
 values. PDF text uses the bundled Noto Sans font. The presentation omits session type,
 status and areas; time panels and continued-block labels structure the plan.
+In the landscape layout, the time column shows each block's clock-time range
+above its duration and cumulative elapsed minutes.
 Unsupported glyphs fail explicitly.
 
 `DataAccessService.exportSessionPdf(filename, bytes)` wraps
@@ -594,16 +683,18 @@ and goal-achievement fields do not participate in these summaries. Periods overl
 phase intervals inclusively; competitions use their dates. Structured goals are
 not included in detail summaries. Derived views require no storage migration.
 
-## Version 1 macrocycle exchange and readable exports
+## Macrocycle exchange and readable exports
 
-A macrocycle package is `{ kind: "ankerzug-macrocycle", formatVersion: 1,
-dataVersion: 2, cycle: MacroCycle, templates: Template[] }`. Package versions are
-independent of product releases and backup versions. Include the complete cycle,
+A macrocycle package is `{ kind: "ankerzug-macrocycle", formatVersion,
+dataVersion: 2, cycle: MacroCycle, templates: Template[], games?: Game[] }`.
+Format 1 carries cycles without game closure or individual training plans.
+Format 2 adds game closure. Format 3 supports individual training plans and
+optional game closure. Package versions are independent of product releases
+and backup versions. Include the complete cycle,
 compatibility records, generation baselines/exclusions and templates referenced
 by mesocycle defaults. Copies already embedded in sessions remain independent.
 Rust deserializes strictly and validates this closed business-model aggregate;
 unknown versions/fields, malformed values and dangling references fail explicitly.
-Both existing backup readers and schema version 2 remain unchanged.
 
 Angular constructs an import preview, assigns fresh IDs to all imported entities
 and remaps main/target competitions, default templates, session phase/slot links,
@@ -736,6 +827,19 @@ page has one heading and a body of at most 300 characters. Progress describes
 organizational session status, and AI import describes external conversion through
 the existing import instructions rather than an embedded AI service. No dependency
 or additional native permission is required.
+
+## General settings
+
+Settings opens on **Allgemein**, which stores **Ziele verwenden** through the typed
+`load_use_goals() -> boolean` and `save_use_goals({ useGoals })` commands. SQLite
+schema v9 adds the private singleton `general_preferences` table in one
+transaction. The setting is enabled when the row is absent. The application loads
+it on startup. Checkbox changes save immediately and persist across restarts.
+Free-text goals appear in the session and template content editors and in both
+session PDF layouts when enabled. The landscape layout assigns the goal column's
+width to the content column while goals are hidden. Goals are hidden until the
+setting loads successfully. Template application copies stored goal text in either
+setting state. The setting is outside workspace revisions, backups, restore and recovery.
 
 ## External help
 
