@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "ankerzug"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "constant_time_eq",
  "getrandom 0.4.3",
