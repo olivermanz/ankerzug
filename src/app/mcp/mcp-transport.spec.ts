@@ -45,16 +45,21 @@ describe('MCP webview dispatcher', () => {
       capabilities: {},
       clientInfo: { name: 'test', version: '1' },
     });
-    expect(message(initialize).result).toMatchObject({
+    const initialized = message(initialize).result;
+    expect(initialized).toMatchObject({
       serverInfo: { name: 'ankerzug-mcp-poc' },
       capabilities: { resources: expect.any(Object) },
-      instructions: expect.stringContaining('resources/read'),
+      instructions: expect.stringContaining('as your first action'),
     });
+    for (const resource of ['trainingsplanung', 'trainingseinheiten', 'belastungsplanung']) {
+      expect(initialized.instructions).toContain(`ankerzug://domain/${resource}`);
+    }
     expect((await rpc('notifications/initialized', {}, 'read', null)).status).toBe(202);
     for (const mode of ['read', 'readWrite'] as const) {
       expect(message(await rpc('tools/list', {}, mode)).result.tools).toEqual([
         expect.objectContaining({
           name: 'get_version',
+          description: expect.stringContaining('ankerzug://domain/trainingsplanung'),
           inputSchema: expect.objectContaining({ properties: {}, additionalProperties: false }),
         }),
       ]);
@@ -118,7 +123,10 @@ describe('MCP webview dispatcher', () => {
       },
       readVersion,
     );
-    expect(message(response).result.supportedVersions).toContain(revision);
+    expect(message(response).result).toMatchObject({
+      supportedVersions: expect.arrayContaining([revision]),
+      instructions: expect.stringContaining('ankerzug://domain/trainingsplanung'),
+    });
   });
 
   it('returns only the runtime version for parallel parameterless calls in both modes', async () => {

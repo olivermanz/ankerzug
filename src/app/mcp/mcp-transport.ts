@@ -1,6 +1,10 @@
 import { createMcpHandler, McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { registerDomainResources } from './mcp-domain-resources';
+import {
+  domainDiscoveryHint,
+  domainInstructions,
+  registerDomainResources,
+} from './mcp-domain-resources';
 
 export type McpAccessMode = 'read' | 'readWrite';
 
@@ -34,16 +38,13 @@ export async function runMcpTool(
 function createServer(mode: McpAccessMode, readAppVersion: () => Promise<string>): McpServer {
   const server = new McpServer(
     { name: 'ankerzug-mcp-poc', version: '1.0.0' },
-    {
-      instructions:
-        'Use resources/list and resources/read for the bundled German reference on training planning, training sessions, and planned load in Ankerzug.',
-    },
+    { instructions: domainInstructions },
   );
   registerDomainResources(server);
   server.registerTool(
     'get_version',
     {
-      description: 'Returns the version of the running Ankerzug desktop application.',
+      description: `Returns the version of the running Ankerzug desktop application. ${domainDiscoveryHint}`,
       annotations: { readOnlyHint: true },
       inputSchema: z.strictObject({}),
       outputSchema: z.strictObject({ version: z.string() }),

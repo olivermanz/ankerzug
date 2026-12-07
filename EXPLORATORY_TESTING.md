@@ -550,9 +550,11 @@ With the same authenticated client in each access mode, list the resources
 and read `ankerzug://domain/trainingsplanung`,
 `ankerzug://domain/trainingseinheiten` and `ankerzug://domain/belastungsplanung`.
 Verify that each returns German text with MIME type `text/markdown` and that an
-unknown resource URI returns a protocol error. Ask the client how Ankerzug
-plans between two nearby A competitions and check whether it consults the
-training-planning resource and describes the configurable WP/UWV proposal.
+unknown resource URI returns a protocol error. Start a fresh Codex CLI session
+and ask “Wie plant Ankerzug zwischen zwei nahen A-Wettkämpfen?” without naming
+MCP or the URI. Check the trace for a successful `resources/read` of
+`ankerzug://domain/trainingsplanung` before any other source is consulted.
+Verify that the answer describes the configurable WP/UWV proposal.
 
 With authentication active, verify 401 without a credential or with an invalid
 credential. Rotate the token and verify the old value returns 401 and the copied
