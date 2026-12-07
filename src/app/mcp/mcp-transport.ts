@@ -13,6 +13,7 @@ export type McpAccessMode = 'read' | 'readWrite';
 export interface McpRequest {
   id: string;
   mode: McpAccessMode;
+  shareArcherNames: boolean;
   headers: Record<string, string>;
   body: string;
 }
@@ -42,7 +43,8 @@ export async function runMcpTool(
   return run();
 }
 
-function createServer(mode: McpAccessMode, readers: McpReaders): McpServer {
+function createServer(request: McpRequest, readers: McpReaders): McpServer {
+  const { mode, shareArcherNames } = request;
   const server = new McpServer(
     { name: 'ankerzug-mcp-poc', version: '1.0.0' },
     { instructions: domainInstructions },
@@ -62,13 +64,15 @@ function createServer(mode: McpAccessMode, readers: McpReaders): McpServer {
         structuredContent: { version: await readers.readAppVersion() },
       })),
   );
-  registerPlanningTools(server, readers.readSnapshot, (run) => runMcpTool(mode, 'read', run));
+  registerPlanningTools(server, readers.readSnapshot, shareArcherNames === true, (run) =>
+    runMcpTool(mode, 'read', run),
+  );
   return server;
 }
 
 export async function dispatchMcp(request: McpRequest, readers: McpReaders): Promise<McpResponse> {
-  // Rust authenticates the caller and selects the access mode for each request.
-  const transport = createMcpHandler(() => createServer(request.mode, readers));
+  // Rust supplies the access mode and the saved name sharing permission.
+  const transport = createMcpHandler(() => createServer(request, readers));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4_000);
   try {

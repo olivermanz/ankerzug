@@ -878,9 +878,10 @@ MCP session IDs.
 
 The Angular main window registers a dedicated Tauri channel after loading the
 browser SDK. Rust sends the allowlisted HTTP headers, UTF-8 body, effective
-access mode and a native correlation ID. The Angular dispatcher reconstructs the
-web-standard request without making a network call. The official TypeScript
-SDK registers the parameterless `get_version` tool and five planning tools.
+access mode, effective name-sharing permission and a native correlation ID.
+The Angular dispatcher reconstructs the web-standard request without making a
+network call. The official TypeScript
+SDK registers the parameterless `get_version` tool and seven planning tools.
 The version handler reads the running application's version through Tauri's
 existing app API and returns `{ version }` as structured content. Tool handlers
 check access using the mode supplied through IPC. The caller cannot supply
@@ -907,22 +908,40 @@ existing typed Angular data-access service. Each call filters and projects the
 snapshot in Angular. Both access modes can call these tools without changing
 the plan. Unsaved editor changes are visible after autosave commits them.
 
-| Tool                     | Saved data                                     | Additional filters                |
-| ------------------------ | ---------------------------------------------- | --------------------------------- |
-| `list_macrocycles`       | Cycle dates and main competition ID            |                                   |
-| `list_mesocycles`        | Phase dates, profile and priorities            | `phaseType`                       |
-| `list_training_sessions` | Dates, times, status, planning flag and blocks | `status`, `sessionType`, `search` |
-| `list_competitions`      | Dates, priority, location and main marker       | `priority`                        |
-| `list_special_periods`   | Dates, type and training policy                | `type`                            |
+| Tool                             | Saved data                                     | Additional filters                |
+| -------------------------------- | ---------------------------------------------- | --------------------------------- |
+| `list_macrocycles`               | Cycle dates and main competition ID            |                                   |
+| `list_mesocycles`                | Phase dates, profile and priorities            | `phaseType`                       |
+| `list_training_sessions`         | Dates, times, status, planning flag and blocks | `status`, `sessionType`, `search` |
+| `list_competitions`              | Dates, priority, location and main marker      | `priority`                        |
+| `list_special_periods`           | Dates, type and training policy                | `type`                            |
+| `list_individual_training_plans` | Archer plan ID, age class and task count        |                                   |
+| `list_individual_training_tasks` | Planned tasks, dates, status and arrows         | `archerPlanId`, `status`          |
 
-All five accept optional `macrocycleId`, inclusive ISO date-only `from` and
-`to` bounds, `order` (`asc` by default), `limit` (25 by default, up to 100)
-and `offset`. A date range matches session and competition dates and overlaps
-macrocycle, mesocycle and special period intervals. Child records identify
-their owning macrocycle. Session search is case-insensitive and requires all
-search words to occur across the session and its blocks. Session results include
-the recorded status even for cancellations and moved origins. They expose shared
-planning fields and omit individual plans, measurements and attachment data.
+All seven accept optional `macrocycleId`, `limit` (25 by default, up to 100)
+and `offset`. Archer plans follow saved order. The other tools also accept
+inclusive ISO date-only `from` and `to` bounds and `order` (`asc` by default).
+A date range matches session and competition dates and overlaps macrocycle,
+mesocycle, special period and individual task intervals. A task with just one
+date matches on that date. Undated tasks come last and appear only without date
+bounds. Child records identify their owning macrocycle. Individual tasks identify
+their archer plan and use the statuses `open`, `started` and `completed`.
+Session results include the recorded status even for cancellations and moved
+origins. MCP queries expose planned data and omit measurements and attachments.
+
+Archer names and user-entered planning text across all seven tools require the
+user to select **Schützennamen und Planungstexte für MCP freigeben** in the main
+window's MCP settings and save. This includes shared free text because copying
+an individual task to a session block can embed a name in ordinary text. The
+projection also withholds user-defined type codes and labels when sharing is off.
+Session full-text search requires sharing and then matches all search terms
+case-insensitively across the session and blocks. Tool arguments and HTTP headers
+cannot grant sharing. Existing settings with no permission field and new
+installations default to sharing off. Turning off authentication clears the
+saved permission and all unauthenticated requests receive the restricted
+projection. Revoking sharing affects subsequent requests, and Rust rejects a
+name-enabled response if sharing was revoked or the request's credential changed
+while the webview handled it. HTTP replies use `Cache-Control: no-store`.
 
 The results include the app's local date as `today`, the total match count,
 `items` and `nextOffset`. Clients can use `today` to resolve relative dates
