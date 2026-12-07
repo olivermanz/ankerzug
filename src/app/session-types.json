@@ -1,0 +1,128 @@
+[
+  {
+    "id": "910e07af-0588-4196-b4e2-b3279c55e6fa",
+    "code": "BAT",
+    "name": "Bewegungsablauftraining",
+    "color": "#155fa0",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "5eb62c38-64ac-4f5a-83fd-a42fee1c8a63",
+    "code": "ET",
+    "name": "Elementetraining",
+    "color": "#2f80c3",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "f159359a-33f0-405e-bca8-18e183bba022",
+    "code": "LK",
+    "name": "Leistungskontrolle",
+    "color": "#c62828",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "9f6ecfaf-fdbd-4ab1-bb20-82f64ddd540a",
+    "code": "BAT-WE",
+    "name": "Bewegungsablauftraining Wettkampfentfernung",
+    "color": "#5c6bc0",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "10eced1d-718b-455f-8d76-62985ad4f1ef",
+    "code": "ZPT",
+    "name": "Zielpunkttraining",
+    "color": "#d04a76",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "5777e78c-5171-43d2-a3ba-0eb884025a18",
+    "code": "KNT",
+    "name": "Spezifische Kondition",
+    "color": "#d98928",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "1d3e34c1-aadf-4dc8-94f1-0b945954bb8d",
+    "code": "KT",
+    "name": "Koordinationstraining",
+    "color": "#4f9c55",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "18fc4ef4-e067-4315-9a84-9245298e5043",
+    "code": "AT",
+    "name": "Athletiktraining",
+    "color": "#6aa84f",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "8966d495-e54b-4d8d-a837-3dc3ed1ae216",
+    "code": "MT",
+    "name": "Mentaltraining",
+    "color": "#7b61a8",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "0971163c-66a6-4d53-98ec-72098d23cf86",
+    "code": "M-T",
+    "name": "Material/Tuning",
+    "color": "#777d84",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "32cbda8d-9ffb-4b84-b2b9-db511f2fa580",
+    "code": "GT",
+    "name": "Grundlagentraining",
+    "color": "#7cb9e8",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "651db7b6-4ab2-4bb2-b9fc-df396ba4e5de",
+    "code": "KAT",
+    "name": "Kraftausdauertraining",
+    "color": "#c65b32",
+    "scope": "sessionAndContent"
+  },
+  {
+    "id": "c888e7bc-d98e-4dd9-97c0-5b4e9cf407ad",
+    "code": "Aufwärmen",
+    "name": "Aufwärmen",
+    "color": "#6b7280",
+    "scope": "contentOnly"
+  },
+  {
+    "id": "6e98701f-4d7c-45a6-8b38-40b32938b1f8",
+    "code": "Einschießen",
+    "name": "Einschießen",
+    "color": "#6b7280",
+    "scope": "contentOnly"
+  },
+  {
+    "id": "9f5b11f5-e70d-4109-9296-8e3159c65e65",
+    "code": "Cool-down",
+    "name": "Cool-down",
+    "color": "#6b7280",
+    "scope": "contentOnly"
+  },
+  {
+    "id": "1ed3d0f9-41fb-4d2e-9294-2ae8ba507983",
+    "code": "Spiel",
+    "name": "Spiel",
+    "color": "#6b7280",
+    "scope": "contentOnly"
+  },
+  {
+    "id": "d79bce41-d560-48ce-911c-4c79536f655f",
+    "code": "Pause",
+    "name": "Pause",
+    "color": "#6b7280",
+    "scope": "contentOnly"
+  },
+  {
+    "id": "d075de3b-efaa-45a3-8944-e6e0ff08b2b3",
+    "code": "Sonstiges",
+    "name": "Sonstiges",
+    "color": "#6b7280",
+    "scope": "contentOnly"
+  }
+]

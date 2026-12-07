@@ -58,6 +58,16 @@ export function individualTrainingSummary(cycle: MacroCycle, plan: IndividualTra
   return { startDate, endDate, pending, early, late };
 }
 
+export function individualTrainingContent(cycle: MacroCycle): string {
+  return [...(cycle.individualPlans ?? [])]
+    .sort((a, b) => a.name.localeCompare(b.name, 'de'))
+    .flatMap(({ name, tasks }) => {
+      const task = tasks.find(({ status }) => status === 'open' || status === 'started');
+      return task ? [[name, task.title, task.description].join('\n')] : [];
+    })
+    .join('\n\n');
+}
+
 export function nextIndividualTrainingCycle(
   cycle: MacroCycle,
   cycles: readonly MacroCycle[],

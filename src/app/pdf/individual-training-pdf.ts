@@ -33,13 +33,14 @@ export function individualTrainingPdfFilename(plan: IndividualTrainingPlan): str
 export function createIndividualTrainingPdf(
   plan: IndividualTrainingPlan,
   options: IndividualTrainingPdfOptions,
+  labels = SESSION_TYPE_LABELS,
 ): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   doc.addFileToVFS('NotoSans-Regular.ttf', NOTO_SANS);
   doc.addFont('NotoSans-Regular.ttf', 'NotoSans', 'normal');
   doc.setFont('NotoSans');
   doc.setProperties({ title: `Individualtraining – ${plan.name}`, author: 'Ankerzug' });
-  renderIndividualTrainingPdf(doc, plan, options);
+  renderIndividualTrainingPdf(doc, plan, options, labels);
   return doc;
 }
 
@@ -47,6 +48,7 @@ export function renderIndividualTrainingPdf(
   doc: jsPDF,
   plan: IndividualTrainingPlan,
   options: IndividualTrainingPdfOptions,
+  labels = SESSION_TYPE_LABELS,
 ): void {
   const tasks = filterIndividualTrainingTasks(plan, options);
   const font = doc.getFont().metadata;
@@ -121,7 +123,7 @@ export function renderIndividualTrainingPdf(
     heading(headingRows);
     doc.setFontSize(9);
     doc.setTextColor(...INK);
-    doc.text(SESSION_TYPE_LABELS[task.sessionType], MARGIN, y);
+    doc.text(labels[task.sessionType], MARGIN, y);
     doc.text(datesAndArrowCount, RIGHT, y, { align: 'right' });
     y += LINE_HEIGHT;
     for (const [index, row] of description.entries()) {

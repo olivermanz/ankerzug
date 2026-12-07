@@ -121,7 +121,10 @@ export interface MesocycleComposition {
   segments: MesocycleCompositionSegment[];
 }
 /** Static planned-unit composition; moved occurrences are intentionally excluded. */
-export function mesocycleCompositions(cycle: MacroCycle): MesocycleComposition[] {
+export function mesocycleCompositions(
+  cycle: MacroCycle,
+  kinds: readonly SessionType[] = SESSION_TYPES,
+): MesocycleComposition[] {
   return [...cycle.mesocycles]
     .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.id.localeCompare(b.id))
     .map((phase) => {
@@ -132,7 +135,7 @@ export function mesocycleCompositions(cycle: MacroCycle): MesocycleComposition[]
       return {
         phase,
         days: dayCount(phase.startDate, phase.endDate),
-        segments: SESSION_TYPES.flatMap((sessionType) => {
+        segments: kinds.flatMap((sessionType) => {
           const count = sessions.filter((session) => session.sessionType === sessionType).length;
           return count ? [{ sessionType, count, share: count / total }] : [];
         }),
@@ -142,8 +145,11 @@ export function mesocycleCompositions(cycle: MacroCycle): MesocycleComposition[]
 
 export type ContentCompositionType = SessionType | typeof OTHER_CONTENT_TYPE;
 
-export function contentComposition(contents: readonly Content[]) {
-  const types = [...SESSION_TYPES, OTHER_CONTENT_TYPE] as const;
+export function contentComposition(
+  contents: readonly Content[],
+  kinds: readonly SessionType[] = SESSION_TYPES,
+) {
+  const types = [...kinds, OTHER_CONTENT_TYPE];
   const totals = new Map<string, number>();
   let total = 0;
   for (const { category, durationMinutes } of contents) {

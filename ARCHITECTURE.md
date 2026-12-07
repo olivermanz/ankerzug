@@ -197,10 +197,35 @@ Mesocycles store a `color` enum (`grey`, `lightGreen`, `darkGreen`, `blue`,
 conversion to `grey`, while rejecting unknown or null colors. No schema or backup
 version change is needed for this additive field. The editor displays German
 labels and uses the selected color for the card marker.
-The workspace also stores one complete hexadecimal `sessionTypeColors` map for all
-canonical session types. It is independent of mesocycle card/calendar colors;
-missing maps from older documents receive the default palette, while present
-incomplete, unknown, or malformed maps are rejected atomically.
+SQLite stores the category catalog in `session_types` with a UUID primary
+key, unique code, name, hexadecimal color and scope. The shared
+[`session-types.json`](src/app/session-types.json) defines the built-in entries
+and fixed UUIDs. Rust seeds an empty catalog in one transaction. Schema v10
+moved the live workspace palette into the catalog without changing workspace
+revisions. Schema v11 adds the content-only entries to existing catalogs.
+Entries with `sessionAndContent` scope are selectable as session focuses and
+block categories. Entries with `contentOnly` scope are selectable as block
+categories. Angular receives the catalog through the workspace snapshot.
+The **Trainingstypen** settings expose one color picker per session focus.
+Changed colors are saved in the same transaction as the workspace revision.
+
+Schema v11 backfills `content_category_refs.fk_category` as a SQLite foreign
+key to `session_types.id`. A row is keyed by owner kind, owner ID and block ID,
+so session blocks, template blocks and generation baseline blocks keep
+separate references. The migration applies the existing legacy category
+normalization before resolving codes. Empty values and unrecognized legacy
+values retain their original text and have a null reference. The live document
+keeps `category` during the transition. Rust checks the correspondence on read
+and saves the references atomically with the workspace, including on restore.
+Recovery snapshots retain their portable text categories and recreate the
+references when restored.
+
+Session types in plans and categories in exchange files keep their code
+representation. Backups and recovery snapshots keep a complete
+`sessionTypeColors` map for compatibility. Missing maps in older backups
+receive the built-in palette. Present incomplete or invalid maps are rejected.
+**Mesozyklen** contains the shared phase template and its warning
+parameters.
 Completion is the `completed` status; no separate completion boolean exists.
 
 `PlannerService` owns business operations and serialized autosave; `planning.ts`
@@ -209,7 +234,7 @@ and preview state. DataAccessService wraps only explicit typed IPC operations.
 Errors have `code` (`invalidInput`, `conflict`, `storage`, `invalidStoredValue`) and
 `message`. Deserialization errors from Tauri are normalized as transport failures.
 
-The current SQLite schema is `user_version=8`; business documents remain version 2.
+The current SQLite schema is `user_version=11`. Business documents remain version 2.
 Backup container versions are independent. In the original SQLite `user_version=2` layout, the private
 `StoredDocument` validates schema, safe integer revision and business payload.
 A version-1 upgrade validates and converts every live and recovery document before
@@ -305,6 +330,11 @@ New tasks stay in the form until the trainer selects **Speichern**. Cancelling
 discards the draft. Existing tasks continue to save valid changes as they are made.
 The task list and individual training PDF use the task title. New tasks and
 tasks loaded from older data without a title default to **Aufgabe**.
+The session content editor can append individual training tasks to a content
+block. It uses the first open or started task in each archer's list for the
+current macrocycle and lists the archers alphabetically. Each entry contains the
+archer's name, task title and description on separate lines, with a blank line
+between entries.
 
 SQLite schema v8 adds private archer-plan and task tables. Rust hydrates the
 workspace from a consistent read, maps array order to stored ordinals, and uses
@@ -437,6 +467,8 @@ opens the existing PDF viewer. Group-readable exports use the shared plan.
   sessions; append shifts offsets by the last block's end and extends duration to
   cover the appended template. Replace/append/empty targets are previewed as a
   table showing targets, block counts and duration changes; replacements require confirmation.
+  The session editor warns about gaps and overlaps between blocks. Blocks can
+  extend beyond the session's planned duration without a warning.
 
 ## Date-field presentation
 
@@ -793,6 +825,16 @@ page has one heading and a body of at most 300 characters. Progress describes
 organizational session status, and AI import describes external conversion through
 the existing import instructions rather than an embedded AI service. No dependency
 or additional native permission is required.
+
+## General settings
+
+Settings opens on **Allgemein**, which stores **Ziele verwenden** through the typed
+`load_use_goals() -> boolean` and `save_use_goals({ useGoals })` commands. SQLite
+schema v9 adds the private singleton `general_preferences` table in one
+transaction. The setting is enabled when the row is absent. Checkbox changes
+save immediately and persist across application restarts. The setting has no
+consumers in the training workflows and is outside workspace revisions, backups,
+restore and recovery.
 
 ## External help
 

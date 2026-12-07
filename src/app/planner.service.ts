@@ -22,7 +22,7 @@ import {
   macroCyclePackage,
 } from './exports/exchange';
 import { calendarPlan, csvPlan, markdownPlan, exportFilename } from './exports/readable';
-import { inject, Injectable, signal } from '@angular/core';
+import { computed, inject, Injectable, signal } from '@angular/core';
 import {
   AppError,
   mainCompetition,
@@ -42,6 +42,8 @@ import {
   defaultPlanning,
   defaultSessionTypeColors,
   normalizeSessionTypeColors,
+  DEFAULT_CATEGORY_CATALOG,
+  sessionTypeLabels,
 } from './models';
 import {
   contextKey,
@@ -77,6 +79,25 @@ import type { IndividualTrainingPdfOptions } from './pdf/individual-training-pdf
 export class PlannerService {
   private readonly access = inject(DataAccessService);
   private readonly pdfValidator = inject(GamePdfValidationService);
+  private readonly categoryCatalog = signal(DEFAULT_CATEGORY_CATALOG);
+  private readonly sessionTypeCatalog = computed(() =>
+    this.categoryCatalog().filter(({ scope }) => scope === 'sessionAndContent'),
+  );
+  readonly sessionTypes = computed(() => this.sessionTypeCatalog().map(({ code }) => code));
+  readonly sessionTypeLabels = computed(() => sessionTypeLabels(this.sessionTypeCatalog()));
+  readonly contentCategories = computed(() => this.categoryCatalog().map(({ code }) => code));
+  private readonly contentCategoryLabels = computed(() =>
+    Object.fromEntries(
+      this.categoryCatalog().map(({ code, name, scope }) => [
+        code,
+        scope === 'sessionAndContent' ? `${code} · ${name}` : name,
+      ]),
+    ),
+  );
+  contentTypeLabel(category: string): string {
+    const labels = this.contentCategoryLabels();
+    return Object.hasOwn(labels, category) ? labels[category] : category;
+  }
   readonly workspace = signal<Workspace>({
     cycles: [],
     templates: [],
@@ -528,6 +549,7 @@ export class PlannerService {
   async load(): Promise<void> {
     try {
       const snapshot = await this.access.load();
+      this.categoryCatalog.set(snapshot.sessionTypes ?? DEFAULT_CATEGORY_CATALOG);
       snapshot.workspace.cycles.forEach(
         (cycle) => (cycle.planning = normalizePlanning(cycle.planning)),
       );
@@ -735,7 +757,7 @@ export class PlannerService {
     const plan = structuredClone(this.individualTrainingPlan(cycleId, planId));
     const { createIndividualTrainingPdf, individualTrainingPdfFilename } =
       await import('./pdf/individual-training-pdf');
-    const document = createIndividualTrainingPdf(plan, options);
+    const document = createIndividualTrainingPdf(plan, options, this.sessionTypeLabels());
     const bytes = Array.from(new Uint8Array(document.output('arraybuffer')));
     await this.access.exportSessionPdf(individualTrainingPdfFilename(plan), bytes);
   }
@@ -1064,6 +1086,7 @@ export class PlannerService {
     this.acceptRestore(snapshot);
   }
   private acceptRestore(snapshot: Snapshot): void {
+    if (snapshot.sessionTypes) this.categoryCatalog.set(snapshot.sessionTypes);
     snapshot.workspace.cycles.forEach(
       (cycle) => (cycle.planning = normalizePlanning(cycle.planning)),
     );

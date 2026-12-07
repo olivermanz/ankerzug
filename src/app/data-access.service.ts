@@ -20,6 +20,13 @@ export class DataAccessService {
     return this.call('open_help');
   }
 
+  loadUseGoals(): Promise<boolean> {
+    return this.call('load_use_goals');
+  }
+  saveUseGoals(useGoals: boolean): Promise<void> {
+    return this.call('save_use_goals', { useGoals });
+  }
+
   loadWelcomeModalVersion(): Promise<number | null> {
     return this.call('load_welcome_modal_version');
   }

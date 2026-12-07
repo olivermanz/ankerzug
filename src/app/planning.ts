@@ -828,14 +828,13 @@ export function cycleWarnings(c: MacroCycle): string[] {
       messages.push(`Einheit am ${session.date}: außerhalb des Makrozyklus.`);
   return messages;
 }
-export function contentWarnings(s: { contents: Content[]; plannedDuration: number }): string[] {
+export function contentWarnings(contents: readonly Content[]): string[] {
   const warnings: string[] = [];
   let end = 0;
-  for (const b of s.contents) {
+  for (const b of contents) {
     if (b.startOffsetMinutes < end) warnings.push(`${b.content}: zeitliche Überschneidung.`);
     if (b.startOffsetMinutes > end) warnings.push(`${b.content}: ungeplante Lücke.`);
     end = Math.max(end, b.startOffsetMinutes + b.durationMinutes);
-    if (end > s.plannedDuration) warnings.push(`${b.content}: außerhalb der geplanten Dauer.`);
   }
   return warnings;
 }

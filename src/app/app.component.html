@@ -53,7 +53,7 @@
     </button>
     <button
       [class.active]="tab() === 'planning-template'"
-      (click)="tab.set('planning-template'); selectedSession.set(null)"
+      (click)="openSettings()"
       [disabled]="!planner.ready()"
     >
       Einstellungen
@@ -134,11 +134,27 @@
         <nav class="actions" aria-label="Einstellungsbereiche">
           <button
             type="button"
-            [class.primary]="settingsSection() === 'planning'"
-            [attr.aria-pressed]="settingsSection() === 'planning'"
-            (click)="settingsSection.set('planning')"
+            [class.primary]="settingsSection() === 'general'"
+            [attr.aria-pressed]="settingsSection() === 'general'"
+            (click)="settingsSection.set('general'); loadUseGoals()"
           >
-            Planung
+            Allgemein
+          </button>
+          <button
+            type="button"
+            [class.primary]="settingsSection() === 'mesocycles'"
+            [attr.aria-pressed]="settingsSection() === 'mesocycles'"
+            (click)="settingsSection.set('mesocycles')"
+          >
+            Mesozyklen
+          </button>
+          <button
+            type="button"
+            [class.primary]="settingsSection() === 'training-types'"
+            [attr.aria-pressed]="settingsSection() === 'training-types'"
+            (click)="settingsSection.set('training-types')"
+          >
+            Trainingstypen
           </button>
           <button
             type="button"
@@ -149,13 +165,33 @@
             MCP
           </button>
         </nav>
-        @if (settingsSection() === 'mcp') {
+        @if (settingsSection() === 'general') {
+          @if (useGoals() !== null) {
+            <label class="general-settings-checkbox">
+              <input
+                #goalsCheckbox
+                type="checkbox"
+                [checked]="useGoals()"
+                [disabled]="useGoalsBusy()"
+                (change)="saveUseGoals(goalsCheckbox)"
+              />
+              Ziele verwenden
+            </label>
+          } @else if (useGoalsBusy()) {
+            <p role="status">Die Einstellung wird geladen …</p>
+          }
+          @if (useGoalsError()) {
+            <p role="alert">{{ useGoalsError() }}</p>
+            @if (useGoals() === null) {
+              <button type="button" (click)="loadUseGoals()">Erneut laden</button>
+            }
+          }
+        } @else if (settingsSection() === 'mcp') {
           <app-mcp-settings />
-        } @else if (planner.workspace().planningTemplate; as planning) {
-          <p>Planungsvorlage und Farben gelten für neue und bestehende Makrozyklen.</p>
+        } @else if (settingsSection() === 'training-types') {
           <section class="shared-settings session-type-colors">
             <h3>Farben der Schwerpunkte</h3>
-            <div class="session-type-color-grid">
+            <div class="session-type-color-list">
               @for (type of sessionTypes; track type) {
                 <label>
                   {{ sessionTypeLabels[type] }}
@@ -171,6 +207,8 @@
               }
             </div>
           </section>
+        } @else if (planner.workspace().planningTemplate; as planning) {
+          <p>Planungsvorlage für die Mesozyklen neuer Makrozyklen.</p>
           @for (phase of planning.phases; track phase.code) {
             <section class="phase-settings" [attr.data-role]="phase.role">
               <header>
@@ -180,8 +218,7 @@
                   <small>{{ phase.role }}</small>
                 </div>
               </header>
-              <div class="phase-settings-group form-grid">
-                <h4>Vorschlagsprofil</h4>
+              <div class="phase-settings-fields">
                 <label
                   >Vorgeschlagener Umfang<input
                     type="number"
@@ -198,10 +235,7 @@
                     [(ngModel)]="phase.profile.competitionSpecificity"
                     (ngModelChange)="planner.changed()"
                 /></label>
-              </div>
-              @if (phase.capabilities.proposal) {
-                <div class="phase-settings-group form-grid">
-                  <h4>Planvorlage</h4>
+                @if (phase.capabilities.proposal) {
                   <label
                     >Gewichtung<input
                       type="number"
@@ -209,11 +243,8 @@
                       [(ngModel)]="phase.proposalWeight"
                       (ngModelChange)="planner.changed()"
                   /></label>
-                </div>
-              }
-              @if (phase.maxDays !== null) {
-                <div class="phase-settings-group form-grid">
-                  <h4>Warnparameter</h4>
+                }
+                @if (phase.maxDays !== null) {
                   <label
                     >{{ phase.code }} maximal (Tage)<input
                       type="number"
@@ -221,8 +252,8 @@
                       [(ngModel)]="phase.maxDays"
                       (ngModelChange)="planner.changed()"
                   /></label>
-                </div>
-              }
+                }
+              </div>
             </section>
           }
           <section class="shared-settings">
@@ -554,8 +585,7 @@
                     <small>{{ phase.role }}</small>
                   </div>
                 </header>
-                <div class="phase-settings-group form-grid">
-                  <h4>Vorschlagsprofil</h4>
+                <div class="phase-settings-fields">
                   <label
                     >Vorgeschlagener Umfang<input
                       type="number"
@@ -572,10 +602,7 @@
                       [(ngModel)]="phase.profile.competitionSpecificity"
                       (ngModelChange)="changed()"
                   /></label>
-                </div>
-                @if (phase.capabilities.proposal) {
-                  <div class="phase-settings-group form-grid">
-                    <h4>Planvorlage</h4>
+                  @if (phase.capabilities.proposal) {
                     <label
                       >Gewichtung<input
                         type="number"
@@ -583,22 +610,17 @@
                         [(ngModel)]="phase.proposalWeight"
                         (ngModelChange)="changed()"
                     /></label>
-                  </div>
-                }
-                @if (phase.maxDays !== null) {
-                  <div class="phase-settings-group form-grid">
-                    <h4>Warnparameter</h4>
-                    @if (phase.maxDays !== null) {
-                      <label
-                        >{{ phase.code }} maximal (Tage)<input
-                          type="number"
-                          min="1"
-                          [(ngModel)]="phase.maxDays"
-                          (ngModelChange)="changed()"
-                      /></label>
-                    }
-                  </div>
-                }
+                  }
+                  @if (phase.maxDays !== null) {
+                    <label
+                      >{{ phase.code }} maximal (Tage)<input
+                        type="number"
+                        min="1"
+                        [(ngModel)]="phase.maxDays"
+                        (ngModelChange)="changed()"
+                    /></label>
+                  }
+                </div>
               </section>
             }
             <section class="shared-settings">
@@ -1570,13 +1592,18 @@
                     ><button class="text-button danger-button" (click)="removeContent(s, i)">
                       Inhalt entfernen
                     </button>
-                    <app-content-attachment [content]="b" (changed)="contentChanged(s)" />
+                    <div class="actions session-content-actions">
+                      <button type="button" (click)="appendIndividualTraining(c, s, b)">
+                        Individualtraining
+                      </button>
+                      <app-content-attachment [content]="b" (changed)="contentChanged(s)" />
+                    </div>
                   </div>
                 </div>
               </article>
             }
             <button (click)="addContent(s)">＋ Trainingsinhalt</button>
-            @for (warning of contentWarnings(s); track $index) {
+            @for (warning of contentWarnings(s.contents); track $index) {
               <p class="warning">△ {{ warning }} Du kannst diese Warnung ignorieren.</p>
             }
             <div class="template-save">
