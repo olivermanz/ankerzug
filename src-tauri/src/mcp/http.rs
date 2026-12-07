@@ -136,7 +136,7 @@ async fn handle(
     let Ok(body) = String::from_utf8(bytes.into()) else {
         return reply(StatusCode::BAD_REQUEST, "Request body must be UTF-8");
     };
-    let mode = {
+    let (mode, share_archer_names) = {
         let settings = state.settings.read().unwrap();
         if !settings.enabled {
             return reply(StatusCode::SERVICE_UNAVAILABLE, "MCP is disabled");
@@ -146,7 +146,7 @@ async fn handle(
         if !authorized(&parts.headers, &settings) {
             return reply(StatusCode::UNAUTHORIZED, "Invalid bearer token");
         }
-        settings.mode
+        (settings.mode, settings.may_share_archer_names())
     };
     let mut headers = std::collections::HashMap::new();
     for name in MCP_HEADERS {
@@ -162,10 +162,22 @@ async fn handle(
     }
     match state
         .bridge
-        .dispatch(mode, headers, body, IPC_TIMEOUT)
+        .dispatch(mode, share_archer_names, headers, body, IPC_TIMEOUT)
         .await
     {
         Ok(response) => {
+            if share_archer_names {
+                let settings = state.settings.read().unwrap();
+                if !settings.may_share_archer_names() {
+                    return reply(
+                        StatusCode::FORBIDDEN,
+                        "MCP name sharing is no longer enabled",
+                    );
+                }
+                if !authorized(&parts.headers, &settings) {
+                    return reply(StatusCode::UNAUTHORIZED, "Invalid bearer token");
+                }
+            }
             let Ok(status) = StatusCode::from_u16(response.status) else {
                 return reply(StatusCode::BAD_GATEWAY, "Invalid webview response");
             };
@@ -277,16 +289,27 @@ mod tests {
             let request: Value = payload.deserialize().unwrap();
             assert_eq!(request["mode"], "read");
             assert_eq!(request["headers"].get("authorization"), None);
-            weak.upgrade().unwrap().bridge.reply(
+            let state = weak.upgrade().unwrap();
+            let sharing = request["shareArcherNames"].as_bool().unwrap();
+            if request["body"] == "revoke" {
+                state.settings.write().unwrap().share_archer_names = false;
+            }
+            state.bridge.reply(
                 request["id"].as_str().unwrap(),
                 bridge::Response {
                     status: 200,
                     content_type: Some("application/json".into()),
-                    body: request["body"].as_str().unwrap().into(),
+                    body: if sharing { "name" } else { "{}" }.into(),
                 },
             );
             Ok(())
         })));
+        assert!(post(auth).await.ends_with("\r\n\r\n{}"));
+        state.settings.write().unwrap().share_archer_names = true;
+        assert!(post(auth).await.ends_with("\r\n\r\nname"));
+        let revoked = send(port, "POST", "/mcp", &host, auth, "revoke").await;
+        assert!(revoked.starts_with("HTTP/1.1 403"));
+        assert!(!revoked.ends_with("\r\n\r\nname"));
         assert!(post(auth).await.ends_with("\r\n\r\n{}"));
         state.settings.write().unwrap().token = "rotated-token".into();
         assert!(post(auth).await.starts_with("HTTP/1.1 401"));
@@ -295,8 +318,12 @@ mod tests {
                 .await
                 .starts_with("HTTP/1.1 200")
         );
-        state.settings.write().unwrap().authentication = false;
-        assert!(post("").await.starts_with("HTTP/1.1 200"));
+        {
+            let mut settings = state.settings.write().unwrap();
+            settings.authentication = false;
+            settings.share_archer_names = true;
+        }
+        assert!(post("").await.ends_with("\r\n\r\n{}"));
 
         shutdown.send(()).unwrap();
         task.await.unwrap();

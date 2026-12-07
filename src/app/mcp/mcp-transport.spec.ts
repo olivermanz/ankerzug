@@ -22,11 +22,13 @@ function rpc(
   mode: McpAccessMode = 'read',
   id: number | null = 1,
   overrides: Partial<McpReaders> = {},
+  shareArcherNames = false,
 ) {
   return dispatchMcp(
     {
       id: 'ipc',
       mode,
+      shareArcherNames,
       headers,
       body: JSON.stringify({ jsonrpc: '2.0', ...(id !== null && { id }), method, params }),
     },
@@ -77,6 +79,8 @@ describe('MCP webview dispatcher', () => {
           'list_training_sessions',
           'list_competitions',
           'list_special_periods',
+          'list_individual_training_plans',
+          'list_individual_training_tasks',
         ].map((name) => expect.objectContaining({ name, annotations: { readOnlyHint: true } })),
       ]);
       expect(readSnapshot).not.toHaveBeenCalled();
@@ -124,6 +128,7 @@ describe('MCP webview dispatcher', () => {
       {
         id: 'ipc',
         mode: 'read',
+        shareArcherNames: false,
         headers: { ...headers, 'mcp-protocol-version': revision, 'mcp-method': 'server/discover' },
         body: JSON.stringify({
           jsonrpc: '2.0',
@@ -188,7 +193,10 @@ describe('MCP webview dispatcher', () => {
   });
 
   it('returns defined protocol errors for malformed requests', async () => {
-    const result = await dispatchMcp({ id: 'ipc', mode: 'read', headers, body: '{' }, readers);
+    const result = await dispatchMcp(
+      { id: 'ipc', mode: 'read', shareArcherNames: false, headers, body: '{' },
+      readers,
+    );
     expect(result.status).toBe(400);
     expect(JSON.parse(result.body).error.code).toBe(-32700);
   });
@@ -200,8 +208,18 @@ describe('MCP saved planning queries', () => {
     args: object,
     mode: McpAccessMode = 'read',
     readSnapshot = readFixture,
+    shareArcherNames = false,
   ) {
-    return message(await rpc('tools/call', { name, arguments: args }, mode, 1, { readSnapshot }));
+    return message(
+      await rpc(
+        'tools/call',
+        { name, arguments: args },
+        mode,
+        1,
+        { readSnapshot },
+        shareArcherNames,
+      ),
+    );
   }
 
   it.each(['read', 'readWrite'] as const)(
@@ -236,6 +254,7 @@ describe('MCP saved planning queries', () => {
         },
         mode,
         readSnapshot,
+        true,
       );
       expect(latest.result.structuredContent).toEqual({
         today: localDate(),
@@ -272,6 +291,128 @@ describe('MCP saved planning queries', () => {
       expect(readSnapshot).toHaveBeenCalledTimes(3);
     },
   );
+
+  it.each(['read', 'readWrite'] as const)(
+    'lists and filters individual plans and tasks in %s mode while gating identifying text',
+    async (mode) => {
+      const snapshot = await readFixture();
+      const [cycle] = snapshot.workspace.cycles;
+      const name = 'Käthe Testname';
+      const task = {
+        id: 'dated-task',
+        title: `Aufgabe für ${name}`,
+        description: `Griffdruck für ${name}`,
+        sessionType: 'ET',
+        startDate: '2026-10-04',
+        endDate: '2026-10-08',
+        arrowCount: 42,
+        status: 'started',
+      } as const;
+      cycle.individualPlans = [
+        {
+          id: 'archer-a',
+          name,
+          bowClass: 'Recurve',
+          ageClass: 'master',
+          tasks: [
+            task,
+            { ...task, id: 'end-only', startDate: null },
+            { ...task, id: 'undated', startDate: null, endDate: null },
+          ],
+        },
+        { id: 'archer-b', name: 'Testperson B', bowClass: '', ageClass: 'jugend', tasks: [] },
+      ];
+      // The copy-to-session action stores ordinary text, which can outlive an archer plan.
+      const [session] = cycle.sessions;
+      session.contents[0].content = `${name}\n${task.title}\n${task.description}`;
+      session.notes = 'Ehemaliger Schütze';
+      const readSnapshot = async () => snapshot;
+      const plansQuery = { macrocycleId: cycle.id, limit: 1 };
+      const plans = await call('list_individual_training_plans', plansQuery, mode, readSnapshot);
+      expect(plans.result.structuredContent).toEqual({
+        today: localDate(),
+        total: 2,
+        nextOffset: 1,
+        items: [
+          { macrocycleId: cycle.id, archerPlanId: 'archer-a', ageClass: 'master', taskCount: 3 },
+        ],
+      });
+      expect(plans.result.content[0].text).not.toContain(name);
+      const next = await call(
+        'list_individual_training_plans',
+        { ...plansQuery, offset: 1 },
+        mode,
+        readSnapshot,
+        true,
+      );
+      expect(next.result.structuredContent.items).toMatchObject([
+        { archerPlanId: 'archer-b', name: 'Testperson B' },
+      ]);
+
+      const query = {
+        archerPlanId: 'archer-a',
+        status: 'started',
+        from: '2026-10-08',
+        to: '2026-10-08',
+      };
+      const tasks = await call('list_individual_training_tasks', query, mode, readSnapshot);
+      expect(tasks.result.structuredContent).toMatchObject({
+        total: 2,
+        items: [
+          { id: 'dated-task', archerPlanId: 'archer-a', status: 'started', plannedArrowCount: 42 },
+          { id: 'end-only', startDate: null, endDate: '2026-10-08' },
+        ],
+      });
+      expect(tasks.result.structuredContent.items[0]).not.toHaveProperty('title');
+      expect(tasks.result.structuredContent.items[0]).not.toHaveProperty('description');
+      expect(tasks.result.content[0].text).not.toContain(name);
+      const shared = await call(
+        'list_individual_training_tasks',
+        { archerPlanId: 'archer-a' },
+        mode,
+        readSnapshot,
+        true,
+      );
+      expect(shared.result.structuredContent.items).toMatchObject([
+        { id: task.id, title: task.title, description: task.description },
+        { id: 'end-only' },
+        { id: 'undated' },
+      ]);
+      const named = await call(
+        'list_individual_training_plans',
+        plansQuery,
+        mode,
+        readSnapshot,
+        true,
+      );
+      expect(named.result.structuredContent.items).toMatchObject([{ name, bowClass: 'Recurve' }]);
+
+      const sessions = await call('list_training_sessions', {}, mode, readSnapshot);
+      expect(JSON.stringify(sessions.result)).not.toContain(name);
+      expect(JSON.stringify(sessions.result)).not.toContain(session.notes);
+      expect(sessions.result.structuredContent.items[0].contents[0]).not.toHaveProperty('content');
+      const search = await call('list_training_sessions', { search: name }, mode, readSnapshot);
+      expect(search.result.isError).toBe(true);
+
+      delete cycle.individualPlans;
+      for (const tool of ['list_individual_training_plans', 'list_individual_training_tasks']) {
+        const empty = await call(tool, {}, mode, readSnapshot);
+        expect(empty.result.structuredContent).toMatchObject({ total: 0, items: [] });
+      }
+    },
+  );
+
+  it('rejects a name-sharing override in tool arguments', async () => {
+    const readSnapshot = vi.fn(readFixture);
+    const reply = await call(
+      'list_individual_training_plans',
+      { shareArcherNames: true },
+      'read',
+      readSnapshot,
+    );
+    expect(reply.result?.isError ?? Boolean(reply.error)).toBe(true);
+    expect(readSnapshot).not.toHaveBeenCalled();
+  });
 
   it('finds overlapping cycles, VP2 and school holidays, plus the next A competition', async () => {
     const cycle = { macrocycleId: 'cycle-fixture' };

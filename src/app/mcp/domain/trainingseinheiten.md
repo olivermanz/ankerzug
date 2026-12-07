@@ -17,3 +17,5 @@ Eine Vorlage enthält wiederverwendbare Inhalte und ist über Makrozyklen hinweg
 Der Trainer kann innerhalb eines Makrozyklus für einzelne Schützinnen und Schützen Aufgaben planen. Eine Aufgabe hat einen Titel und einen Trainingstyp. Beschreibung, Startdatum, Enddatum und geplante Pfeilzahl können ergänzt werden. Der Aufgabenstatus **Offen**, **Begonnen** oder **Abgeschlossen** bezieht sich auf den Auftrag der einzelnen Person. Der Status einer Trainingseinheit bezieht sich auf den Gruppentermin.
 
 In einen Inhaltsblock kann der Trainer die erste offene oder begonnene Aufgabe je Person aus dem aktuellen Makrozyklus als Text übernehmen. Die Aufgaben bleiben in den individuellen Trainingsplänen erfasst. Der übernommene Text beschreibt, was die jeweilige Person im gemeinsamen Training bearbeiten soll.
+
+Über MCP führt `list_individual_training_plans` die gespeicherten Pläne mit ihrer `archerPlanId` auf. `list_individual_training_tasks` filtert nach Plan-ID, Aufgabenstatus und Zeitraum. Schützennamen, Aufgabentexte und Freitexte aus gemeinsamen Trainingsblöcken sind erst nach der ausdrücklichen Freigabe in den MCP-Einstellungen mit gültigem Token abrufbar.

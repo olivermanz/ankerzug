@@ -36,7 +36,11 @@ export class McpSettingsComponent {
   protected readonly notice = signal('');
 
   protected edit<K extends keyof McpSettings>(key: K, value: McpSettings[K]): void {
-    this.edits.update((edits) => ({ ...edits, [key]: value }));
+    this.edits.update((edits) => ({
+      ...edits,
+      [key]: value,
+      ...(key === 'authentication' && value === false ? { shareArcherNames: false } : {}),
+    }));
     this.error.set('');
     this.notice.set('');
   }

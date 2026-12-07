@@ -540,7 +540,8 @@ codex exec --ephemeral --ignore-user-config --skip-git-repo-check --sandbox read
 
 Verify that `tools/list` includes `get_version` with an empty input schema and
 `list_macrocycles`, `list_mesocycles`, `list_training_sessions`,
-`list_competitions` and `list_special_periods` with read-only annotations.
+`list_competitions`, `list_special_periods`, `list_individual_training_plans`
+and `list_individual_training_tasks` with read-only annotations.
 The trace should contain a successful `mcp_tool_call` for
 `get_version` with no arguments and structured content containing just
 `version`. Compare it with the running application's version in **Info**.
@@ -564,6 +565,15 @@ sessions. Include a completed Elementetraining block about Bogengriff and
 planned, cancelled and moved dates. Check the following with the authenticated
 client against the dates and statuses shown in Ankerzug.
 
+- With the name-sharing setting cleared, save an individual plan with a fictional
+  archer name and an open dated task. Append the task to a session block. Query
+  the plan and the tasks using its `archerPlanId`; verify the planned fields,
+  dates and status in both MCP response representations. Check that the name,
+  task text and copied block text are absent. Try passing `shareArcherNames: true`
+  in the tool arguments and verify validation rejects it.
+- Select **Schützennamen und Planungstexte für MCP freigeben** and save. Repeat the
+  queries with the valid token and verify the name, task text and copied block
+  text are available. Restart and confirm that the explicit permission persists.
 - Ask what is scheduled tomorrow and on next Tuesday. A cancelled or moved
   origin alone does not count as a session taking place.
 - Request a summary of the next two weeks and ask whether a session next week
@@ -574,6 +584,12 @@ client against the dates and statuses shown in Ankerzug.
 - In the tool calls, cross a range boundary, try an invalid date and request
   a page with `limit: 1` followed by its `nextOffset`. Save an edit, restart
   the isolated application and confirm the same query sees the edited record.
+- Clear the name-sharing option and save. Verify that names and free text are
+  omitted again and session full-text search reports that permission is required.
+  Grant sharing again before testing the authentication switch. Turning off
+  authentication and saving clears the sharing option and the unauthenticated
+  client receives only the restricted projection. Re-enabling authentication
+  leaves sharing off until the user expressly grants it again.
 
 With authentication active, verify 401 without a credential or with an invalid
 credential. Rotate the token and verify the old value returns 401 and the copied

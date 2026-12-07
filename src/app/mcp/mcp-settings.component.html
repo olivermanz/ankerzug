@@ -65,6 +65,22 @@
             Token-Authentifizierung abschalten
           </label>
         </div>
+        <label class="mcp-check">
+          <input
+            type="checkbox"
+            name="shareArcherNames"
+            aria-describedby="mcp-name-sharing-description"
+            [ngModel]="settings.shareArcherNames && settings.authentication"
+            (ngModelChange)="edit('shareArcherNames', $event)"
+            [disabled]="busy() || !settings.authentication"
+          />
+          Schützennamen und Planungstexte für MCP freigeben
+        </label>
+        <p id="mcp-name-sharing-description">
+          Schützennamen sind personenbezogene Daten. Nach dem Speichern können MCP-Clients mit
+          gültigem Token Namen und Freitexte abrufen und weiterverarbeiten. Zum Widerrufen die
+          Freigabe abwählen und speichern.
+        </p>
         <div class="actions">
           <button type="submit" class="primary" [disabled]="busy()">
             MCP-Einstellungen speichern
