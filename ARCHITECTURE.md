@@ -895,9 +895,12 @@ The Angular dispatcher also registers three static German Markdown resources
 under `ankerzug://domain/`: `trainingsplanung`, `trainingseinheiten` and
 `belastungsplanung`. The Angular text loader embeds these product reference
 files in the app bundle. Clients can list and read them in either access mode
-through `resources/list` and `resources/read`. The server instructions point
-clients to the reference. The resource URIs map to the bundled text at build
-time, with no workspace or filesystem lookup when a client reads a resource.
+through `resources/list` and `resources/read`. The server instructions direct
+clients to read the matching resource first for Ankerzug training questions and
+provide a URI and topic description for each. The resource URIs map to the
+bundled text at build time, with no workspace or filesystem lookup when a client
+reads a resource. Tool discovery also advertises the training-planning URI in the
+version tool description.
 
 MCP is disabled by default, with read mode and token authentication selected.
 The main window starts the listener if the saved preference is enabled. Saving
