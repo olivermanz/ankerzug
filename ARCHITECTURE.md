@@ -581,6 +581,8 @@ snapshot and loads the A4 renderer on demand. The renderer owns text wrapping,
 ordered block timings and pagination; it never changes stored offsets or planning
 values. PDF text uses the bundled Noto Sans font. The presentation omits session type,
 status and areas; time panels and continued-block labels structure the plan.
+In the landscape layout, the time column shows each block's clock-time range
+above its duration and cumulative elapsed minutes.
 Unsupported glyphs fail explicitly.
 
 `DataAccessService.exportSessionPdf(filename, bytes)` wraps

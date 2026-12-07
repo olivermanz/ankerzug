@@ -41,6 +41,9 @@ describe('A4 training session PDF', () => {
   });
   it('creates a landscape A4 lesson-plan table with block notes', () => {
     const { cycle, session } = sample();
+    session.startTime = '16:30';
+    session.contents[0].durationMinutes = 60;
+    session.contents[1].durationMinutes = 30;
     session.contents[0].subcategory = 'Vormachen, nachmachen';
     session.contents[0].notes = 'In Paaren arbeiten';
     const doc = createSessionLandscapePdf(cycle, session);
@@ -63,6 +66,13 @@ describe('A4 training session PDF', () => {
       expect(values).not.toContain(omitted);
     expect(values).toContain('In Paaren');
     expect(values).toContain('arbeiten');
+    expect(text.mock.calls.filter(([, x]) => x === 39.5).map(([value]) => value)).toEqual([
+      'ZEIT',
+      '16:30-17:30',
+      '60 (60) min',
+      '17:30-18:00',
+      '30 (90) min',
+    ]);
     expect(sessionLandscapePdfFilename(session)).toContain('-A4-Landscape.pdf');
   });
   it('uses ordered durations rather than stale offsets and keeps all plan text', () => {
