@@ -77,6 +77,7 @@ describe('MCP webview dispatcher', () => {
           'list_macrocycles',
           'list_mesocycles',
           'list_training_sessions',
+          'list_training_templates',
           'list_competitions',
           'list_special_periods',
           'list_individual_training_plans',
@@ -288,7 +289,100 @@ describe('MCP saved planning queries', () => {
         readSnapshot,
       );
       expect(day.result.structuredContent.items).toMatchObject([{ id: 'planned' }]);
-      expect(readSnapshot).toHaveBeenCalledTimes(3);
+
+      cycle.sessions.push({
+        ...session,
+        id: 'needs-planning',
+        date: '2026-10-08',
+        status: 'planned',
+        individuallyPlanned: false,
+      });
+      const plannedQuery = { from: range.from, status: 'planned', limit: 1 };
+      for (const [individuallyPlanned, id] of [
+        [false, 'needs-planning'],
+        [true, 'planned'],
+      ] as const) {
+        const filtered = await call(
+          'list_training_sessions',
+          { ...plannedQuery, individuallyPlanned },
+          mode,
+          readSnapshot,
+        );
+        expect(filtered.result.structuredContent).toMatchObject({
+          total: 1,
+          nextOffset: null,
+          items: [{ id, individuallyPlanned }],
+        });
+      }
+      expect(readSnapshot).toHaveBeenCalledTimes(5);
+    },
+  );
+
+  it.each(['read', 'readWrite'] as const)(
+    'lists and filters saved templates in %s mode while gating planning text',
+    async (mode) => {
+      const snapshot = await readFixture();
+      const [template] = snapshot.workspace.templates;
+      const [block] = template.contents;
+      template.name = 'Vorlage für Käthe';
+      template.description = 'Persönliche Planung';
+      block.content = 'Bogengriff üben';
+      block.category = 'PRIVATE';
+      block.attachment = { id: 'pdf', filename: 'Käthe.pdf', bytes: [37] };
+      snapshot.workspace.templates.push(
+        { ...template, id: 'second', contents: [] },
+        { ...template, id: 'custom-type', sessionType: 'PRIVATE', contents: [] },
+      );
+      const readSnapshot = async () => snapshot;
+      const query = { sessionType: 'bat', limit: 1 };
+      const restricted = await call('list_training_templates', query, mode, readSnapshot);
+      expect(restricted.result.structuredContent).toEqual({
+        today: localDate(),
+        total: 2,
+        nextOffset: 1,
+        items: [
+          {
+            id: template.id,
+            sessionType: 'BAT',
+            sessionTypeLabel: 'Bewegungsablauftraining',
+            defaultDuration: 90,
+            contents: [
+              {
+                id: block.id,
+                startOffsetMinutes: block.startOffsetMinutes,
+                durationMinutes: block.durationMinutes,
+                plannedArrowCount: block.plannedArrowCount,
+              },
+            ],
+          },
+        ],
+      });
+      expect(JSON.parse(restricted.result.content[0].text)).toEqual(
+        restricted.result.structuredContent,
+      );
+      const next = await call(
+        'list_training_templates',
+        { ...query, offset: restricted.result.structuredContent.nextOffset },
+        mode,
+        readSnapshot,
+      );
+      expect(next.result.structuredContent).toMatchObject({
+        nextOffset: null,
+        items: [{ id: 'second', contents: [] }],
+      });
+      const customQuery = { sessionType: 'PRIVATE' };
+      const hidden = await call('list_training_templates', customQuery, mode, readSnapshot);
+      expect(hidden.result.structuredContent.items).toEqual([]);
+      const shared = await call('list_training_templates', query, mode, readSnapshot, true);
+      expect(shared.result.structuredContent.items).toMatchObject([
+        {
+          name: template.name,
+          description: template.description,
+          contents: [{ category: block.category, content: block.content }],
+        },
+      ]);
+      expect(shared.result.structuredContent.items[0].contents[0]).not.toHaveProperty('attachment');
+      expect(shared.result.content[0].text).not.toContain('Käthe.pdf');
     },
   );
 

@@ -578,6 +578,15 @@ client against the dates and statuses shown in Ankerzug.
   origin alone does not count as a session taking place.
 - Request a summary of the next two weeks and ask whether a session next week
   is scheduled and whether its contents are individually planned.
+- Save a training template with a distinct name, an exercise block and a
+  planned duration. Query `list_training_templates` with its session type.
+  Verify the duration and block timing in both MCP response representations.
+  Verify that the name, description and exercise text appear with sharing
+  enabled and are omitted with sharing disabled.
+- Query `list_training_sessions` with `from` set to the local date,
+  `status: "planned"` and `individuallyPlanned: false`. Check that it finds
+  upcoming sessions whose contents still need planning, including sessions
+  with copied blocks if their content-planning flag is still false.
 - Ask for the last completed Elementetraining about Bogengriff, the end of VP2,
   the next school holidays, the next A competition and the active macrocycle's
   end date. Verify the tool trace and the dates in the answer.
