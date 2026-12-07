@@ -879,11 +879,11 @@ MCP session IDs.
 The Angular main window registers a dedicated Tauri channel after loading the
 browser SDK. Rust sends the allowlisted HTTP headers, UTF-8 body, effective
 access mode and a native correlation ID. The Angular dispatcher reconstructs the
-web-standard request without making a network call. It registers only the
-parameterless read tool `get_version` with the official TypeScript SDK. The
-Angular handler reads the running application's version through Tauri's
-existing app API and returns `{ version }` as structured content. The handler
-checks access using the mode supplied through IPC. The caller cannot supply
+web-standard request without making a network call. The official TypeScript
+SDK registers the parameterless `get_version` tool and five planning tools.
+The version handler reads the running application's version through Tauri's
+existing app API and returns `{ version }` as structured content. Tool handlers
+check access using the mode supplied through IPC. The caller cannot supply
 that mode through HTTP. Internal tests exercise write denial with a handler
 double. The SDK handles protocol validation,
 2025-era initialization and modern per-request discovery. Angular returns the
@@ -901,6 +901,34 @@ provide a URI and topic description for each. The resource URIs map to the
 bundled text at build time, with no workspace or filesystem lookup when a client
 reads a resource. Tool discovery also advertises the training-planning URI in the
 version tool description.
+
+The planning tools query a fresh persisted business snapshot through the
+existing typed Angular data-access service. Each call filters and projects the
+snapshot in Angular. Both access modes can call these tools without changing
+the plan. Unsaved editor changes are visible after autosave commits them.
+
+| Tool                     | Saved data                                     | Additional filters                |
+| ------------------------ | ---------------------------------------------- | --------------------------------- |
+| `list_macrocycles`       | Cycle dates and main competition ID            |                                   |
+| `list_mesocycles`        | Phase dates, profile and priorities            | `phaseType`                       |
+| `list_training_sessions` | Dates, times, status, planning flag and blocks | `status`, `sessionType`, `search` |
+| `list_competitions`      | Dates, priority, location and main marker       | `priority`                        |
+| `list_special_periods`   | Dates, type and training policy                | `type`                            |
+
+All five accept optional `macrocycleId`, inclusive ISO date-only `from` and
+`to` bounds, `order` (`asc` by default), `limit` (25 by default, up to 100)
+and `offset`. A date range matches session and competition dates and overlaps
+macrocycle, mesocycle and special period intervals. Child records identify
+their owning macrocycle. Session search is case-insensitive and requires all
+search words to occur across the session and its blocks. Session results include
+the recorded status even for cancellations and moved origins. They expose shared
+planning fields and omit individual plans, measurements and attachment data.
+
+The results include the app's local date as `today`, the total match count,
+`items` and `nextOffset`. Clients can use `today` to resolve relative dates
+and `nextOffset` to fetch more of the current selection. Each page uses the
+snapshot available at the time of its request. Planning results are available
+as structured content and JSON text. A failed storage read yields a tool error.
 
 MCP is disabled by default, with read mode and token authentication selected.
 The main window starts the listener if the saved preference is enabled. Saving

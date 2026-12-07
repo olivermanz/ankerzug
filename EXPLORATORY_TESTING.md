@@ -538,8 +538,10 @@ codex exec --ephemeral --ignore-user-config --skip-git-repo-check --sandbox read
   'Confirm the discovered Ankerzug MCP tool and call get_version without arguments. Report its structured result.'
 ```
 
-Verify that `tools/list` returns exactly `get_version` with an empty input
-schema. The trace should contain a successful `mcp_tool_call` for
+Verify that `tools/list` includes `get_version` with an empty input schema and
+`list_macrocycles`, `list_mesocycles`, `list_training_sessions`,
+`list_competitions` and `list_special_periods` with read-only annotations.
+The trace should contain a successful `mcp_tool_call` for
 `get_version` with no arguments and structured content containing just
 `version`. Compare it with the running application's version in **Info**.
 Confirm that the tool works in both **Lesen** and **Lesen und Schreiben**.
@@ -555,6 +557,23 @@ and ask “Wie plant Ankerzug zwischen zwei nahen A-Wettkämpfen?” without nam
 MCP or the URI. Check the trace for a successful `resources/read` of
 `ankerzug://domain/trainingsplanung` before any other source is consulted.
 Verify that the answer describes the configurable WP/UWV proposal.
+
+In the isolated workspace, save a dated macrocycle with a VP2, a future
+A-priority competition, configured school holidays and several training
+sessions. Include a completed Elementetraining block about Bogengriff and
+planned, cancelled and moved dates. Check the following with the authenticated
+client against the dates and statuses shown in Ankerzug.
+
+- Ask what is scheduled tomorrow and on next Tuesday. A cancelled or moved
+  origin alone does not count as a session taking place.
+- Request a summary of the next two weeks and ask whether a session next week
+  is scheduled and whether its contents are individually planned.
+- Ask for the last completed Elementetraining about Bogengriff, the end of VP2,
+  the next school holidays, the next A competition and the active macrocycle's
+  end date. Verify the tool trace and the dates in the answer.
+- In the tool calls, cross a range boundary, try an invalid date and request
+  a page with `limit: 1` followed by its `nextOffset`. Save an edit, restart
+  the isolated application and confirm the same query sees the edited record.
 
 With authentication active, verify 401 without a credential or with an invalid
 credential. Rotate the token and verify the old value returns 401 and the copied
