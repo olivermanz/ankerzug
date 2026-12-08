@@ -1,0 +1,61 @@
+@if (pending(); as request) {
+  <section class="panel" aria-label="MCP-Import">
+    <h2>MCP-Import für eine Trainingseinheit</h2>
+    <p>{{ request.filename }}</p>
+    @if (preview(); as draft) {
+      @if (draft.request === request) {
+        <p>
+          <strong>{{ draft.session.target.name }}</strong> · {{ draft.session.target.date }} ·
+          {{ draft.session.target.startTime }} · {{ draft.session.cycleName }}
+        </p>
+        <p>
+          {{ draft.session.template.name }} · {{ draft.session.template.defaultDuration }} Minuten
+        </p>
+        <ul>
+          @for (block of draft.session.template.contents; track block.id) {
+            <li>
+              {{ block.category }} · {{ block.durationMinutes }} Minuten · {{ block.content }}
+              @if (block.material) {
+                · Material: {{ block.material }}
+              }
+            </li>
+          }
+        </ul>
+        @if (draft.session.games?.length; as count) {
+          <p>{{ count }} verknüpfte Trainingsspiele werden als Kopien hinzugefügt.</p>
+        }
+        <div class="actions">
+          <button type="button" class="primary" (click)="accept('append')" [disabled]="busy()">
+            Inhalte anhängen
+          </button>
+          <button
+            type="button"
+            (click)="accept('replace')"
+            [disabled]="busy() || !canReplace(draft.session)"
+          >
+            Inhalte ersetzen
+          </button>
+        </div>
+      }
+    }
+    <div class="actions">
+      @if (preview()?.request !== request) {
+        <button
+          type="button"
+          class="primary"
+          (click)="review(request)"
+          [disabled]="busy() || !ready()"
+        >
+          Paket prüfen
+        </button>
+      }
+      <button type="button" (click)="cancel()" [disabled]="busy()">Import abbrechen</button>
+    </div>
+  </section>
+}
+@if (error(); as message) {
+  <p class="notice danger" role="alert">{{ message }}</p>
+}
+@if (notice(); as message) {
+  <p class="notice" role="status">{{ message }}</p>
+}

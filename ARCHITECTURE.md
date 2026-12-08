@@ -910,6 +910,24 @@ include the corresponding resources. The chat converts the supplied source
 document to an Ankerzug JSON package. Angular bundles the same source Markdown
 used to build the standalone skill ZIPs.
 
+The `import_training_session` tool accepts the filename of a single-template
+`.vorlagen.json` package and the target macrocycle and session IDs. It queues a
+request in the main window only in authenticated read-write mode. The local
+user prepares the `mcp-import` directory under the app data directory from
+**Einstellungen → MCP** and reviews the queued package in Ankerzug. Only the
+local review action reads the file. The filename must be a basename starting
+with an ASCII letter or digit and containing only ASCII letters, digits, dots,
+hyphens and underscores. Rust rejects linked paths outside the import directory
+and uses the native package parser and size limit. No file is deleted.
+
+Angular checks the package and attachments using the existing template import
+logic. On confirmation, the existing template application rules append or
+replace blocks in the selected session while retaining its appointment. The
+import creates no library template. Packaged game dependencies are copied with
+new identifiers as part of the same workspace save. A changed workspace
+invalidates a prepared preview. Requests are held in memory and can be
+cancelled without altering the plan. Authentication off gives MCP read access.
+
 The planning tools query a fresh persisted business snapshot through the
 existing typed Angular data-access service. Each call filters and projects the
 snapshot in Angular. Both access modes can call these tools without changing

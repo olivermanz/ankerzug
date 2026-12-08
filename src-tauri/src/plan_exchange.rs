@@ -88,7 +88,7 @@ pub struct TemplatePackage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     games: Vec<Game>,
 }
-fn parse_template_package(contents: &str) -> Result<TemplatePackage> {
+pub(crate) fn parse_template_package(contents: &str) -> Result<TemplatePackage> {
     if contents.len() > crate::games::PACKAGE_LIMIT {
         return Err(invalid("Vorlagen-Paket überschreitet die erlaubte Größe."));
     }
@@ -137,15 +137,17 @@ pub(crate) fn pick_package_contents(
     let path = selected
         .into_path()
         .map_err(|e| storage_error(format!("Datei nicht erreichbar: {e}")))?;
+    read_package_contents(&path, limit).map(Some)
+}
+
+pub(crate) fn read_package_contents(path: &std::path::Path, limit: usize) -> Result<String> {
     let file = std::fs::File::open(path)?;
     let mut bytes = Vec::new();
     file.take((limit + 1) as u64).read_to_end(&mut bytes)?;
     if bytes.len() > limit {
         return Err(invalid("Paket überschreitet die erlaubte Größe."));
     }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|_| invalid("Paket muss UTF-8 enthalten."))
+    String::from_utf8(bytes).map_err(|_| invalid("Paket muss UTF-8 enthalten."))
 }
 #[tauri::command]
 pub async fn read_macrocycle_package(app: tauri::AppHandle) -> Result<Option<MacroCyclePackage>> {

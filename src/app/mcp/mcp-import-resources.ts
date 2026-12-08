@@ -10,12 +10,17 @@ const imports = [
     title: 'Word in Trainingseinheit übernehmen',
     skill: templateSkill,
     format: templateFormat,
+    handoff:
+      'Für die direkte Übernahme erzeuge ein Paket mit genau einer Vorlage. ' +
+      'Wenn die Datei im lokalen MCP-Importordner liegt, übergib den Dateinamen und die IDs der Zieleinheit an import_training_session. ' +
+      'Andernfalls liefere das Paket als Datei und bitte darum, es im Importordner abzulegen.',
   },
   {
     name: 'trainingsspiele',
     title: 'Word als Trainingsspiel importieren',
     skill: gameSkill,
     format: gameFormat,
+    handoff: '',
   },
 ];
 
@@ -26,7 +31,7 @@ export const importInstructions =
 
 export function registerImportResources(server: McpServer): void {
   const mimeType = 'text/markdown';
-  for (const { name, title, skill, format } of imports) {
+  for (const { name, title, skill, format, handoff } of imports) {
     const prefix = `ankerzug://import/${name}`;
     const resources = [
       { uri: `${prefix}/skill`, title: `${title} · Anleitung`, text: skill },
@@ -52,7 +57,7 @@ export function registerImportResources(server: McpServer): void {
             role: 'user',
             content: {
               type: 'text',
-              text: `${title}. Verwende die angehängte Quelldatei und folge der Anleitung und dem JSON-Format.`,
+              text: `${title}. Verwende die angehängte Quelldatei und folge der Anleitung und dem JSON-Format. ${handoff}`,
             },
           },
           ...resources.map(({ uri, text }) => ({

@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { getVersion } from '@tauri-apps/api/app';
 import { Channel, isTauri } from '@tauri-apps/api/core';
 import { DataAccessService } from '../data-access.service';
+import type { McpImportRequest } from './mcp-import-tools';
 import type { McpAccessMode, McpRequest } from './mcp-transport';
 
 export interface McpSettings {
@@ -15,6 +16,7 @@ export interface McpSettings {
 interface McpStatus {
   settings: McpSettings;
   endpoint: string | null;
+  importDirectory: string | null;
   error: string | null;
 }
 
@@ -30,6 +32,13 @@ export function mcpError(error: unknown): string {
 @Injectable({ providedIn: 'root' })
 export class McpService {
   private readonly data = inject(DataAccessService);
+  private readonly pending = signal<McpImportRequest | null>(null);
+  readonly pendingImport = this.pending.asReadonly();
+
+  dismissImport(): void {
+    this.pending.set(null);
+  }
+
   private readonly current = signal<McpStatus | null>(null);
   readonly status = this.current.asReadonly();
   private readonly startupError = signal('');
@@ -59,6 +68,10 @@ export class McpService {
     const response = await dispatch(request, {
       readAppVersion: getVersion,
       readSnapshot: () => this.data.load(),
+      requestImport: (importRequest) => {
+        if (this.pending()) throw new Error('Review or cancel the pending import in Ankerzug.');
+        this.pending.set(importRequest);
+      },
     }).catch(() => ({ status: 502, contentType: null, body: 'MCP webview request failed' }));
     // A lost IPC reply is reported to the HTTP caller by the native timeout.
     await this.data.call('mcp_reply', { id: request.id, response }).catch(() => undefined);
@@ -66,10 +79,16 @@ export class McpService {
 
   async save(settings: McpSettings): Promise<void> {
     this.current.set(await this.data.call<McpStatus>('mcp_save', { settings }));
+    this.dismissImport();
   }
 
   async rotate(): Promise<void> {
     this.current.set(await this.data.call<McpStatus>('mcp_rotate'));
+    this.dismissImport();
+  }
+
+  prepareImportDirectory(): Promise<void> {
+    return this.data.call('mcp_prepare_import_directory');
   }
 
   copyToken(): Promise<void> {
