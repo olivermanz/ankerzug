@@ -64,6 +64,9 @@ export class DataAccessService {
       } satisfies AppError;
     }
   }
+  readMcpSessionPackage(filename: string): Promise<TemplatePackage> {
+    return this.call('mcp_read_session_import', { filename });
+  }
   readTemplatePackage(): Promise<TemplatePackage | null> {
     return this.call('read_template_package');
   }

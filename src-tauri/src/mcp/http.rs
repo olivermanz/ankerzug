@@ -146,7 +146,7 @@ async fn handle(
         if !authorized(&parts.headers, &settings) {
             return reply(StatusCode::UNAUTHORIZED, "Invalid bearer token");
         }
-        (settings.mode, settings.may_share_archer_names())
+        (settings.effective_mode(), settings.may_share_archer_names())
     };
     let mut headers = std::collections::HashMap::new();
     for name in MCP_HEADERS {

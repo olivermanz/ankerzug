@@ -7,6 +7,7 @@ import {
   registerDomainResources,
 } from './mcp-domain-resources';
 import { importInstructions, registerImportResources } from './mcp-import-resources';
+import { registerImportTools, type McpImportRequest } from './mcp-import-tools';
 import { registerPlanningTools } from './mcp-planning-tools';
 
 export type McpAccessMode = 'read' | 'readWrite';
@@ -28,6 +29,7 @@ export interface McpResponse {
 export interface McpReaders {
   readAppVersion: () => Promise<string>;
   readSnapshot: () => Promise<Snapshot>;
+  requestImport: (request: McpImportRequest) => void;
 }
 
 export async function runMcpTool(
@@ -69,6 +71,7 @@ function createServer(request: McpRequest, readers: McpReaders): McpServer {
   registerPlanningTools(server, readers.readSnapshot, shareArcherNames === true, (run) =>
     runMcpTool(mode, 'read', run),
   );
+  registerImportTools(server, readers.requestImport, (run) => runMcpTool(mode, 'write', run));
   return server;
 }
 

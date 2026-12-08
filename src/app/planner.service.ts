@@ -21,6 +21,12 @@ import {
   projectedImport,
   macroCyclePackage,
 } from './exports/exchange';
+import {
+  previewSessionImport,
+  projectSessionImport,
+  type SessionImportMode,
+  type SessionImportPreview,
+} from './exports/session-import';
 import { calendarPlan, csvPlan, markdownPlan, exportFilename } from './exports/readable';
 import { computed, inject, Injectable, signal } from '@angular/core';
 import {
@@ -941,6 +947,36 @@ export class PlannerService {
         delete attachment.bytes;
       }
     }
+  }
+
+  async previewMcpSessionImport(
+    filename: string,
+    macrocycleId: string,
+    sessionId: string,
+  ): Promise<SessionImportPreview> {
+    await this.settled();
+    const packet = await this.access.readMcpSessionPackage(filename);
+    await this.validatePackageAttachments({
+      cycles: [],
+      templates: packet.templates,
+      games: packet.games,
+    });
+    return previewSessionImport(this.workspace(), packet, { macrocycleId, sessionId });
+  }
+
+  async importIntoSession(preview: SessionImportPreview, mode: SessionImportMode): Promise<void> {
+    await this.settled();
+    const workspace = this.workspace();
+    const projected = projectSessionImport(workspace, preview, mode);
+    const target = workspace.cycles
+      .find(({ id }) => id === preview.macrocycleId)
+      ?.sessions.find(({ id }) => id === preview.sessionId);
+    if (!target) throw new Error('Zieleinheit im Makrozyklus nicht gefunden.');
+    this.stageImportedBytes(projected.workspace);
+    Object.assign(target, projected.target);
+    if (preview.games) workspace.games = projected.workspace.games;
+    this.changed();
+    await this.settled();
   }
 
   async previewTemplateImport(): Promise<TemplateImportPreview | null> {

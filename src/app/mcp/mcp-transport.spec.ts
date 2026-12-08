@@ -14,7 +14,11 @@ const readFixture = async (): Promise<Snapshot> => ({
   revision: 1,
   workspace: structuredClone(fixture.workspace) as Snapshot['workspace'],
 });
-const readers: McpReaders = { readAppVersion: readVersion, readSnapshot: readFixture };
+const readers: McpReaders = {
+  readAppVersion: readVersion,
+  readSnapshot: readFixture,
+  requestImport: () => undefined,
+};
 
 function rpc(
   method: string,
@@ -83,6 +87,10 @@ describe('MCP webview dispatcher', () => {
           'list_individual_training_plans',
           'list_individual_training_tasks',
         ].map((name) => expect.objectContaining({ name, annotations: { readOnlyHint: true } })),
+        expect.objectContaining({
+          name: 'import_training_session',
+          annotations: expect.objectContaining({ readOnlyHint: false }),
+        }),
       ]);
       expect(readSnapshot).not.toHaveBeenCalled();
     }
@@ -140,6 +148,26 @@ describe('MCP webview dispatcher', () => {
     }
   });
 
+  it('queues a session package only with write access and a scoped filename', async () => {
+    const requestImport = vi.fn();
+    const args = { filename: 'plan.vorlagen.json', macrocycleId: 'cycle', sessionId: 'session' };
+    const call = (mode: McpAccessMode, argumentsValue = args) =>
+      rpc('tools/call', { name: 'import_training_session', arguments: argumentsValue }, mode, 1, {
+        requestImport,
+      });
+    expect(message(await call('read')).result.isError).toBe(true);
+    expect(
+      message(await call('readWrite', { ...args, filename: '../plan.vorlagen.json' })).result
+        .isError,
+    ).toBe(true);
+    expect(
+      message(await call('readWrite', { ...args, filename: 'plan.docx' })).result.isError,
+    ).toBe(true);
+    expect(requestImport).not.toHaveBeenCalled();
+    expect(message(await call('readWrite')).result.content[0].text).toContain('Review');
+    expect(requestImport).toHaveBeenCalledExactlyOnceWith({ kind: 'session', ...args });
+  });
+
   it('rejects unregistered resource URIs', async () => {
     const reply = message(await rpc('resources/read', { uri: 'ankerzug://domain/unknown' }));
     expect(reply.error).toEqual(expect.objectContaining({ code: expect.any(Number) }));
@@ -181,6 +209,7 @@ describe('MCP webview dispatcher', () => {
         const getVersion = vi.fn(async () => `7.12.${id}-test`);
         const reply = message(
           await rpc('tools/call', { name: 'get_version' }, mode, id, {
+            ...readers,
             readAppVersion: getVersion,
           }),
         );

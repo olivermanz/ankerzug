@@ -7,6 +7,7 @@ import { ExportsComponent } from './exports/exports.component';
 import { InfoComponent } from './info/info.component';
 import { IndividualTrainingComponent } from './individual-training/individual-training.component';
 import { individualTrainingContent } from './individual-training/individual-training';
+import { McpImportComponent } from './mcp/mcp-import.component';
 import { McpSettingsComponent } from './mcp/mcp-settings.component';
 import { McpService } from './mcp/mcp.service';
 import { DataAccessService } from './data-access.service';
@@ -84,6 +85,7 @@ import {
     InfoComponent,
     IndividualTrainingComponent,
     McpSettingsComponent,
+    McpImportComponent,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './app.component.html',

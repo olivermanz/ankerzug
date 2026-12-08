@@ -61,6 +61,13 @@ export class McpSettingsComponent {
     });
   }
 
+  protected async prepareImportDirectory(): Promise<void> {
+    await this.perform(async () => {
+      await this.mcp.prepareImportDirectory();
+      this.notice.set('MCP-Importordner ist bereit.');
+    });
+  }
+
   protected async copyToken(): Promise<void> {
     await this.perform(async () => {
       await this.mcp.copyToken();

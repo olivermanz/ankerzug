@@ -37,6 +37,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub(super) fn effective_mode(&self) -> AccessMode {
+        if self.authentication {
+            self.mode
+        } else {
+            AccessMode::Read
+        }
+    }
+
     pub(super) fn may_share_archer_names(&self) -> bool {
         self.authentication && self.share_archer_names
     }
