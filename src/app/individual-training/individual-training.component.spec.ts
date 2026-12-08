@@ -322,6 +322,45 @@ describe('Individualtraining UI', () => {
     expect(stored.workspace.cycles[0].individualPlans).toBeUndefined();
   });
 
+  it('keeps the PDF date picker open when clicking the month arrows in a modal', async () => {
+    await addArcher();
+    const cycle = planner.workspace().cycles[0];
+    planner.saveIndividualTrainingTask(cycle.id, cycle.individualPlans![0].id, task('Aufgabe'));
+    await render();
+    await click('PDF Export');
+
+    for (const [label, selected] of [
+      ['Von', '10.10.2026'],
+      ['Bis', '17.10.2026'],
+    ]) {
+      await click(`Kalender öffnen: ${label}`);
+      const calendar = root.querySelector(`[aria-label="Datum wählen: ${label}"]`)!;
+      await vi.waitFor(() =>
+        expect(document.activeElement).toBe(calendar.querySelector('button.selected')),
+      );
+      for (const [arrow, month] of [
+        ['Vorheriger Monat', 'September 2026'],
+        ['Nächster Monat', 'Oktober 2026'],
+      ]) {
+        const navigation = button(arrow);
+        const pressed = navigation.dispatchEvent(
+          new MouseEvent('mousedown', { bubbles: true, cancelable: true }),
+        );
+        // Model the modal taking focus when the mouse press does not focus the button.
+        if (pressed) {
+          button('Abbrechen').focus();
+          await render();
+        }
+        await click(navigation);
+        expect(calendar.isConnected).toBe(true);
+        expect(calendar.querySelector('[aria-live]')?.textContent).toBe(month);
+        expect(document.activeElement).toBe(navigation);
+        expect(field(label).value).toBe(selected);
+      }
+      await click('Schließen');
+    }
+  });
+
   it('rejects a duplicate name at the end of editing without saving intermediate prefixes', async () => {
     await addArcher();
     const cycle = planner.workspace().cycles[0];
