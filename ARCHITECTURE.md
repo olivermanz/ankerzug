@@ -991,6 +991,26 @@ and `nextOffset` to fetch more of the current selection. Each page uses the
 snapshot available at the time of its request. Planning results are available
 as structured content and JSON text. A failed storage read yields a tool error.
 
+The bundled German resource `ankerzug://support/fehlerhilfe` explains app error
+codes and MCP connection failures. The server advertises it through MCP
+instructions and resource discovery in both access modes.
+
+The read-only `list_recent_diagnostics` tool returns the running app version and
+selected errors from the main window, newest first. It defaults to 10 events and
+accepts an integer limit between 1 and 25. The main window keeps at most 25 events
+in memory until it closes or reloads. The allowlist covers workspace and backup
+operations, reading exchange packages, and local review and application of MCP
+imports. Each event contains a UTC timestamp, a fixed operation identifier and an
+allowlisted application error code or `operationFailed`. Native messages, paths,
+credentials and plan data are excluded before the event is recorded.
+
+Diagnostic sharing is off by default, including for settings files created
+before the feature. A user can enable **Fehlerdiagnosen für MCP freigeben** under
+**Einstellungen → MCP** and save with token authentication on. Rust checks the
+saved permission and credential before dispatch and again before returning a
+response. Turning off authentication clears the saved permission. The buffer
+operates independently of sharing and has no persistent storage.
+
 MCP is disabled by default, with read mode and token authentication selected.
 The main window starts the listener if the saved preference is enabled. Saving
 settings can start or stop the listener without restarting the application.

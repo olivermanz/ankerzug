@@ -4,6 +4,7 @@ import { MacroCyclePackage, TemplatePackage } from './exports/exchange';
 import { inject, Injectable, InjectionToken } from '@angular/core';
 import { invoke } from '@tauri-apps/api/core';
 import { AppError, BackupSelection, SaveInput, Snapshot } from './models';
+import { DiagnosticsService } from './diagnostics.service';
 
 export type ImportSkill = 'templates' | 'games';
 
@@ -17,6 +18,7 @@ export const TAURI_INVOKER = new InjectionToken<TauriInvoker>('Tauri IPC invoker
 @Injectable({ providedIn: 'root' })
 export class DataAccessService {
   private readonly invokeTauri = inject(TAURI_INVOKER);
+  private readonly diagnostics = inject(DiagnosticsService);
 
   openHelp(): Promise<void> {
     return this.call('open_help');
@@ -58,15 +60,18 @@ export class DataAccessService {
     try {
       return await this.invokeTauri<T>(command, args);
     } catch (error) {
-      if (typeof error === 'object' && error !== null && 'code' in error && 'message' in error)
-        throw error;
-      throw {
-        code: 'storage',
-        message:
-          typeof error === 'string'
-            ? error
-            : 'Lokale Speicherung nicht erreichbar. Bitte Ankerzug als Desktop-Anwendung starten.',
-      } satisfies AppError;
+      const failure =
+        typeof error === 'object' && error !== null && 'code' in error && 'message' in error
+          ? error
+          : ({
+              code: 'storage',
+              message:
+                typeof error === 'string'
+                  ? error
+                  : 'Lokale Speicherung nicht erreichbar. Bitte Ankerzug als Desktop-Anwendung starten.',
+            } satisfies AppError);
+      this.diagnostics.recordCommandFailure(command, failure);
+      throw failure;
     }
   }
   readMcpSessionPackage(filename: string): Promise<TemplatePackage> {

@@ -89,6 +89,21 @@
           gültigem Token Namen und Freitexte abrufen und weiterverarbeiten. Zum Widerrufen die
           Freigabe abwählen und speichern.
         </p>
+        <label class="mcp-check">
+          <input
+            type="checkbox"
+            name="shareDiagnostics"
+            aria-describedby="mcp-diagnostics-description"
+            [ngModel]="settings.shareDiagnostics && settings.authentication"
+            (ngModelChange)="edit('shareDiagnostics', $event)"
+            [disabled]="busy() || !settings.authentication"
+          />
+          Fehlerdiagnosen für MCP freigeben
+        </label>
+        <p id="mcp-diagnostics-description">
+          Nach dem Speichern können Clients mit gültigem Token ausgewählte Fehler aus diesem
+          App-Fenster abrufen. Die Diagnose enthält Zeit, Vorgang, Fehlercode und App-Version.
+        </p>
         <div class="actions">
           <button type="submit" class="primary" [disabled]="busy()">
             MCP-Einstellungen speichern

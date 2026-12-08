@@ -89,7 +89,9 @@ impl Mcp {
                 listener.error = None;
             }
             Err(error) => {
-                listener.error = Some(format!("MCP konnte Port {PORT} nicht öffnen. {error}"));
+                listener.error = Some(format!(
+                    "[MCP_PORT_BIND_FAILED] MCP konnte Port {PORT} nicht öffnen. {error}"
+                ));
             }
         }
     }
@@ -183,6 +185,7 @@ pub(crate) async fn mcp_save(
     let mut listener = state.listener.lock().await;
     if !settings.authentication {
         settings.share_archer_names = false;
+        settings.share_diagnostics = false;
     }
     if settings.token.is_empty() {
         let current = state.shared.settings.read().unwrap();
