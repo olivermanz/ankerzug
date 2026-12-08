@@ -1,5 +1,17 @@
-import { MacroCycle, RegenerationPreview, RegenerationRow, Session } from './models';
-import { acceptPreview, generatePreview, generationBaseline, validateCycle } from './planning';
+import {
+  MacroCycle,
+  RegenerationPreview,
+  RegenerationRow,
+  SCHEDULE_REASON_TEXT,
+  Session,
+} from './models';
+import {
+  acceptPreview,
+  generatePreview,
+  generationBaseline,
+  isManualSession,
+  validateCycle,
+} from './planning';
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -29,6 +41,7 @@ export function protectedSession(cycle: MacroCycle, session: Session): boolean {
     !!session.notes ||
     session.areas.length > 0 ||
     session.plannedArrowCount !== null ||
+    session.suggestionDecision !== null ||
     cycle.goals.some((g) => g.scope === 'session' && g.reference === session.id) ||
     !same(generationBaseline(session), baseline)
   );
@@ -59,10 +72,12 @@ export function regenerationPreview(cycle: MacroCycle): RegenerationPreview {
     if (exclusions.has(occurrence.key)) {
       rows.push({
         key: occurrence.key,
+        sourceOccurrence: occurrence,
+        reasonCodes: ['savedExclusion', ...occurrence.reasonCodes],
         kind: 'excluded',
         before: null,
         after: null,
-        reason: 'Bewusst entfernter oder abgewählter Termin bleibt ausgeschlossen.',
+        reason: SCHEDULE_REASON_TEXT.savedExclusion,
         choice: 'keep',
         canApply: false,
       });
@@ -76,14 +91,19 @@ export function regenerationPreview(cycle: MacroCycle): RegenerationPreview {
     if (!before) {
       rows.push({
         key: occurrence.key,
+        sourceOccurrence: occurrence,
+        reasonCodes: [
+          ...occurrence.reasonCodes,
+          occurrence.selected ? 'newOccurrence' : 'temporarySuppression',
+        ],
         kind: occurrence.selected ? 'add' : 'excluded',
         before: null,
         after: generated,
         reason: occurrence.selected
           ? occurrence.ambiguous
             ? 'Mehrere Mesozyklen: Zuordnung auswählen oder unzugeordnet lassen.'
-            : 'Neuer Termin.'
-          : 'Durch Sonderzeitraum deaktiviert; kein dauerhafter Lösch-Ausschluss.',
+            : SCHEDULE_REASON_TEXT.newOccurrence
+          : SCHEDULE_REASON_TEXT.temporarySuppression,
         choice: occurrence.selected ? 'apply' : 'keep',
         canApply: true,
       });
@@ -93,12 +113,18 @@ export function regenerationPreview(cycle: MacroCycle): RegenerationPreview {
     if (!occurrence.selected) {
       rows.push({
         key: occurrence.key,
+        sourceOccurrence: occurrence,
+        reasonCodes: [
+          ...occurrence.reasonCodes,
+          'temporarySuppression',
+          ...(protectedValue ? ['protectedSession' as const] : []),
+        ],
         kind: protectedValue ? 'conflict' : 'remove',
         before: structuredClone(before),
         after: null,
         reason:
           'Sonderzeitraum deaktiviert diesen Termin.' +
-          (protectedValue ? ' Bestehende Planung bleibt geschützt.' : ''),
+          (protectedValue ? ' ' + SCHEDULE_REASON_TEXT.protectedSession : ''),
         choice: protectedValue ? 'unresolved' : 'remove',
         canApply: false,
       });
@@ -117,6 +143,15 @@ export function regenerationPreview(cycle: MacroCycle): RegenerationPreview {
     after.generationBaseline = generationBaseline(after);
     rows.push({
       key: occurrence.key,
+      sourceOccurrence: occurrence,
+      reasonCodes: [
+        ...occurrence.reasonCodes,
+        changed || typeConflict
+          ? protectedValue
+            ? 'protectedSession'
+            : 'sourceChanged'
+          : 'unchanged',
+      ],
       kind: changed || typeConflict ? (protectedValue ? 'conflict' : 'update') : 'unchanged',
       before: structuredClone(before),
       after,
@@ -124,8 +159,8 @@ export function regenerationPreview(cycle: MacroCycle): RegenerationPreview {
         changed || typeConflict
           ? protectedValue
             ? 'Trainerentscheidung, Durchführungsdaten, Ziel oder fehlender Generierungsstand: bewusst beibehalten. Nur Termin und Zuordnung können übernommen werden; Inhalte und Schwerpunkt bleiben erhalten.'
-            : 'Automatisch erzeugte Planung wird an die Quellen angepasst.'
-          : 'Bestehende Einheit bleibt unverändert.',
+            : SCHEDULE_REASON_TEXT.sourceChanged
+          : SCHEDULE_REASON_TEXT.unchanged,
       choice: changed || typeConflict ? (protectedValue ? 'unresolved' : 'apply') : 'keep',
       canApply: !recorded(before),
     });
@@ -135,13 +170,17 @@ export function regenerationPreview(cycle: MacroCycle): RegenerationPreview {
     const protectedValue = protectedSession(cycle, before);
     rows.push({
       key: before.occurrenceKey,
+      sourceOccurrence: null,
+      reasonCodes: detached
+        ? [isManualSession(before) ? 'manualSession' : 'detachedSession']
+        : ['sourceUnavailable', ...(protectedValue ? ['protectedSession' as const] : [])],
       kind: detached ? 'unchanged' : protectedValue ? 'conflict' : 'remove',
       before: structuredClone(before),
       after: null,
       reason: detached
-        ? 'Ohne Quellslot: Einheit bleibt erhalten.'
-        : 'Termin entfällt durch Wochentag, Gültigkeit, Planungsgrenze oder Trainingslager.' +
-          (protectedValue ? ' Bestehende Planung bleibt geschützt.' : ''),
+        ? SCHEDULE_REASON_TEXT.detachedSession
+        : SCHEDULE_REASON_TEXT.sourceUnavailable +
+          (protectedValue ? ' ' + SCHEDULE_REASON_TEXT.protectedSession : ''),
       choice: detached ? 'keep' : protectedValue ? 'unresolved' : 'remove',
       canApply: false,
     });
@@ -149,6 +188,8 @@ export function regenerationPreview(cycle: MacroCycle): RegenerationPreview {
   for (const key of exclusions)
     rows.push({
       key,
+      sourceOccurrence: null,
+      reasonCodes: ['savedExclusion'],
       kind: 'excluded',
       before: null,
       after: null,
@@ -159,30 +200,39 @@ export function regenerationPreview(cycle: MacroCycle): RegenerationPreview {
   return { source, rows };
 }
 
+export function regenerationChoices(
+  row: RegenerationRow,
+): Exclude<RegenerationRow['choice'], 'unresolved'>[] {
+  if (row.kind === 'unchanged') return ['keep'];
+  if (row.kind === 'remove') return ['keep', 'remove'];
+  return row.canApply ? ['keep', 'apply'] : ['keep'];
+}
+
 export function applyRegeneration(cycle: MacroCycle, preview: RegenerationPreview): MacroCycle {
   if (preview.source !== JSON.stringify(cycle))
     throw new Error('Planung wurde verändert. Regenerierungsvorschau erneut erstellen.');
   const candidate = structuredClone(cycle);
+  const sessions = new Map(candidate.sessions.map((session) => [session.occurrenceKey, session]));
+  const exclusions = new Set(candidate.exclusions);
   for (const row of preview.rows) {
     if (row.choice === 'unresolved')
       throw new Error('Alle Konflikte zuerst ausdrücklich entscheiden.');
     if (row.choice === 'keep') {
       if (row.before && (row.kind === 'update' || row.kind === 'remove')) {
-        const retained = candidate.sessions.find((s) => s.id === row.before!.id)!;
+        const retained = sessions.get(row.key)!;
         retained.manuallyModified = true;
       }
       // Declining a new occurrence is a deliberate exclusion; source exclusions are not.
-      if (row.kind === 'add' && !candidate.exclusions.includes(row.key))
-        candidate.exclusions.push(row.key);
+      if (row.kind === 'add') exclusions.add(row.key);
       continue;
     }
     if (row.choice === 'remove') {
       if (row.kind !== 'remove')
         throw new Error('Geschützte Einheit darf nicht durch Regenerierung gelöscht werden.');
-      candidate.sessions = candidate.sessions.filter((s) => s.occurrenceKey !== row.key);
+      sessions.delete(row.key);
       continue;
     }
-    if (!row.canApply || !row.after)
+    if (!regenerationChoices(row).includes('apply') || !row.after)
       throw new Error('Diese Änderung kann nicht übernommen werden.');
     const next = structuredClone(row.after);
     if (
@@ -192,12 +242,10 @@ export function applyRegeneration(cycle: MacroCycle, preview: RegenerationPrevie
     )
       next.manuallyModified = true;
     next.generationBaseline = generationBaseline(next);
-    if (row.before) {
-      const index = candidate.sessions.findIndex((s) => s.id === row.before!.id);
-      candidate.sessions[index] = next;
-    } else candidate.sessions.push(next);
+    sessions.set(row.key, next);
   }
-  candidate.sessions.sort(
+  candidate.exclusions = [...exclusions];
+  candidate.sessions = [...sessions.values()].sort(
     (a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime),
   );
   const errors = validateCycle(candidate);

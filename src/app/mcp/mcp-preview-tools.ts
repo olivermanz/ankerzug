@@ -10,6 +10,10 @@ import {
   visibleCycleWarnings,
 } from './mcp-macrocycle-preview';
 import { mesocyclePreviewSchema, previewMesocycles } from './mcp-mesocycle-preview';
+import {
+  previewTrainingSchedule,
+  trainingSchedulePreviewSchema,
+} from './mcp-training-schedule-preview';
 import type {
   PlanningAccess,
   PlanningPreviewStore,
@@ -141,6 +145,21 @@ export function registerPlanningPreviewTools(
     (request) =>
       planningResult(async () =>
         previewMesocycles(await loadSnapshot(), request, planningPreviews, access, epoch),
+      ),
+  );
+
+  server.registerTool(
+    'preview_training_schedule',
+    {
+      description:
+        'Vorschau der Trainingstermine für den ganzen Makrozyklus. Zeigt Auswahl, Dauer, Phasen, Gründe und gespeicherte Ausschlüsse. ' +
+        'Mit previewId und nextOffset weiterblättern. Mit overrides nach rowId Entscheidungen für einzelne Termine überarbeiten, alle Konflikte klären und danach die finale Vorschau bestätigen.',
+      annotations: { readOnlyHint: true },
+      inputSchema: trainingSchedulePreviewSchema,
+    },
+    (request) =>
+      planningResult(async () =>
+        previewTrainingSchedule(await loadSnapshot(), request, planningPreviews, access, epoch),
       ),
   );
 

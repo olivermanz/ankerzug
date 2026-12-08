@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import fixture from '../../../fixtures/workspace-v2.json';
 import planningFixture from '../../../fixtures/mcp-planning.json';
 import type { Snapshot } from '../models';
-import { acceptPreview, generatePreview, generationBaseline, localDate } from '../planning';
+import {
+  acceptPreview,
+  generatePreview,
+  generationBaseline,
+  localDate,
+  newCycle,
+} from '../planning';
 import { dispatchMcp, runMcpTool, type McpAccessMode, type McpReaders } from './mcp-transport';
 import { PlanningPreviewStore } from './mcp-planning-previews';
 
@@ -111,6 +117,10 @@ describe('MCP webview dispatcher', () => {
         }),
         expect.objectContaining({
           name: 'preview_mesocycles',
+          annotations: { readOnlyHint: true },
+        }),
+        expect.objectContaining({
+          name: 'preview_training_schedule',
           annotations: { readOnlyHint: true },
         }),
         expect.objectContaining({
@@ -260,6 +270,62 @@ describe('MCP webview dispatcher', () => {
     expect(savedPhases.items.map(({ id }: { id: string }) => id)).toEqual(
       acceptedPhases.ids.mesocycles,
     );
+    const dates = (await call('preview_training_schedule', { macrocycleId, limit: 9 }))
+      .structuredContent;
+    expect(dates).toMatchObject({
+      mode: 'initial',
+      expectedRevision: 2,
+      canApply: true,
+      counts: {
+        total: 17,
+        selected: 15,
+        reduced: 1,
+        skipped: 2,
+        selectedMinutes: 1323,
+        willPersistExclusions: 2,
+      },
+      nextOffset: 9,
+    });
+    const later = (
+      await call('preview_training_schedule', {
+        previewId: dates.previewId,
+        offset: dates.nextOffset,
+      })
+    ).structuredContent;
+    expect(later).toMatchObject({
+      previewId: dates.previewId,
+      nextOffset: null,
+      counts: dates.counts,
+    });
+    const rows = [...dates.items, ...later.items];
+    expect(new Set(rows.map(({ rowId }) => rowId)).size).toBe(17);
+    expect(rows.find(({ date }) => date === '2027-02-09')).toMatchObject({
+      selected: true,
+      sourceDurationMinutes: 90,
+      proposedDurationMinutes: 63,
+      reasons: expect.arrayContaining([expect.objectContaining({ code: 'durationReduction' })]),
+    });
+    expect(rows.find(({ date }) => date === '2027-02-11')).toMatchObject({
+      selected: false,
+      willPersistExclusion: true,
+      reasons: expect.arrayContaining([expect.objectContaining({ code: 'retainedSlotFilter' })]),
+    });
+    expect(rows.find(({ date }) => date === '2027-03-02')).toMatchObject({
+      selected: false,
+      willPersistExclusion: true,
+      reasons: expect.arrayContaining([expect.objectContaining({ code: 'periodSuspended' })]),
+    });
+    expect(JSON.stringify(rows)).not.toMatch(/Dienstagstraining|Schulferien/);
+    const savedDates = (
+      await call('apply_planning_preview', {
+        previewId: dates.previewId,
+        expectedRevision: dates.expectedRevision,
+        confirmed: true,
+      })
+    ).structuredContent;
+    expect(savedDates).toMatchObject({ revision: 3, counts: { added: 15, addedExclusions: 2 } });
+    expect(snapshot.workspace.cycles[0].sessions).toHaveLength(15);
+    expect(snapshot.workspace.cycles[0].exclusions).toHaveLength(2);
   });
 
   it('requires explicit phase replacement, recalculates edited assignments and preserves legacy references', async () => {
@@ -392,6 +458,53 @@ describe('MCP webview dispatcher', () => {
       (await call('preview_mesocycles', { previewId: revised.previewId, replacement: 'replace' }))
         .isError,
     ).toBe(true);
+  });
+
+  it('pages and edits a multi-year schedule through the timed MCP dispatcher', async () => {
+    const cycle = newCycle(undefined, '2027-01-04');
+    cycle.name = 'Mehrjahresplan';
+    cycle.endDate = '2035-01-05';
+    cycle.competitions[0].name = 'Hauptwettkampf';
+    cycle.competitions[0].date = '2034-12-17';
+    cycle.slots = planningFixture.newCycle.slots.map(({ ref, ...values }) => ({
+      ...values,
+      id: ref,
+      sessionType: 'ET',
+      campOnly: false,
+      location: '',
+      validFrom: '',
+      validUntil: '',
+    }));
+    const planningPreviews = new PlanningPreviewStore();
+    const call = async (args: object) =>
+      message(
+        await rpc('tools/call', { name: 'preview_training_schedule', arguments: args }, 'read', 1, {
+          planningPreviews,
+          readSnapshot: async () => ({
+            revision: 1,
+            workspace: { cycles: [cycle], templates: [] },
+          }),
+        }),
+      ).result.structuredContent;
+    const page = await call({ macrocycleId: cycle.id, limit: 100 });
+    expect(page.counts.total).toBeGreaterThan(800);
+    const lastPage = await call({ previewId: page.previewId, offset: page.counts.total - 1 });
+    expect(lastPage).toMatchObject({ counts: page.counts, nextOffset: null });
+    expect(lastPage.items).toHaveLength(1);
+    const { rowId } = lastPage.items[0];
+    const args = {
+      previewId: page.previewId,
+      offset: page.counts.total - 1,
+      overrides: [{ rowId, choice: 'keep' }],
+    };
+    expect(new TextEncoder().encode(JSON.stringify(args)).length).toBeLessThan(16 * 1024);
+    const revised = await call(args);
+    expect(revised.previewId).not.toBe(page.previewId);
+    expect(revised.items).toEqual([
+      expect.objectContaining({ rowId, selected: false, willPersistExclusion: true }),
+    ]);
+    expect(revised.counts.selected).toBe(page.counts.selected - 1);
+    expect(cycle.sessions).toEqual([]);
   });
 
   it('surfaces period and schedule impacts without exposing saved planning text', async () => {

@@ -15,11 +15,13 @@ import {
   afterNextRender,
   Component,
   ElementRef,
+  effect,
   HostListener,
   inject,
   Injector,
   OnInit,
   signal,
+  untracked,
   ChangeDetectionStrategy,
   viewChild,
 } from '@angular/core';
@@ -446,6 +448,27 @@ export class AppComponent implements OnInit {
     void this.protectNativeClose();
     void this.loadNativeVersion();
   }
+  private readonly refreshAcceptedPlanning = effect(() => {
+    const accepted = this.planner.planningAccepted();
+    if (!accepted) return;
+    untracked(() => {
+      const cycle = this.cycle();
+      if (cycle?.id !== accepted.macrocycleId) return;
+      this.preview.set(null);
+      this.regeneration.set(null);
+      this.proposal.set(null);
+      this.timeline.set(null);
+      const liveSessions = new Map(cycle.sessions.map((session) => [session.id, session]));
+      const selected = this.selectedSession();
+      if (selected) {
+        const current = liveSessions.get(selected.id) ?? null;
+        this.selectedSession.set(current);
+        if (!current) this.contentPreview.set(null);
+      }
+      for (const id of this.selectedSessions)
+        if (!liveSessions.has(id)) this.selectedSessions.delete(id);
+    });
+  });
   private async loadNativeVersion(): Promise<void> {
     if (!('__TAURI_INTERNALS__' in window)) return;
     try {
