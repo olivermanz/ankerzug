@@ -1,0 +1,16 @@
+{
+  "date": "2027-02-25",
+  "startTime": "18:00",
+  "name": "Hallenprofil UWV",
+  "sessionType": "ZPT",
+  "plannedDuration": 90,
+  "acceptSuggestedProfile": true,
+  "blocks": [
+    { "durationMinutes": 10, "content": "Einführung und Mobilisation", "plannedArrowCount": 0 },
+    { "durationMinutes": 15, "content": "Einschießen", "plannedArrowCount": 12 },
+    { "durationMinutes": 20, "content": "Erste Wettkampfrunde", "plannedArrowCount": 18 },
+    { "category": "Pause", "durationMinutes": 10, "content": "Pause", "plannedArrowCount": 0 },
+    { "durationMinutes": 25, "content": "Zweite Wettkampfrunde", "plannedArrowCount": 18 },
+    { "durationMinutes": 10, "content": "Abschluss", "plannedArrowCount": 0 }
+  ]
+}
