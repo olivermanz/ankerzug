@@ -356,6 +356,9 @@ focus when entering a plan, opening a task, and returning.
   both reorder buttons and open and cancel the delete dialog. The task list
   stays open for all three actions. Activate the card content to open its details.
 - Open **PDF Export** and verify the default bounds and status selections.
+  In both **Von** and **Bis**, use the mouse to move one month back and one
+  month forward. Verify the calendar stays open, the month heading changes
+  each time, and the date field changes only after selecting a day.
   Toggle the undated and completed options, try inclusive boundary dates, and
   verify the filtered task order in the A4 portrait viewer. Include a long
   description to check wrapping and page breaks, with four writing lines per
