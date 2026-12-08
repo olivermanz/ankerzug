@@ -134,6 +134,8 @@ export interface GenerationBaseline {
 }
 export interface RegenerationRow {
   key: string;
+  sourceOccurrence: Occurrence | null;
+  reasonCodes: ScheduleReasonCode[];
   kind: 'add' | 'update' | 'remove' | 'unchanged' | 'excluded' | 'conflict';
   before: Session | null;
   after: Session | null;
@@ -290,7 +292,28 @@ export interface Occurrence {
   sessionType: SessionType;
   applyProfile: boolean;
   profile: PhaseProfile;
+  defaultPlan: Pick<Occurrence, 'duration' | 'sessionType' | 'mesoCycleId' | 'selected'>;
+  phaseCandidateIds: string[];
+  reasonCodes: ScheduleReasonCode[];
 }
+export const SCHEDULE_REASON_TEXT = {
+  periodSuspended: 'Sonderzeitraum setzt das Training aus.',
+  retainedSlotFilter: 'Der Slot ist für den reduzierten Sonderzeitraum abgewählt.',
+  durationReduction: 'Der Sonderzeitraum reduziert die Trainingsdauer.',
+  trainingCamp: 'Der Termin liegt in einem Trainingslager.',
+  ambiguousMesocycle: 'Mehrere Mesozyklen passen zum Termin.',
+  savedExclusion: 'Bewusst entfernter oder abgewählter Termin bleibt ausgeschlossen.',
+  temporarySuppression: 'Durch Sonderzeitraum deaktiviert; kein dauerhafter Lösch-Ausschluss.',
+  protectedSession: 'Bestehende Planung bleibt geschützt.',
+  sourceUnavailable:
+    'Termin entfällt durch Wochentag, Gültigkeit, Planungsgrenze oder Trainingslager.',
+  detachedSession: 'Ohne Quellslot: Einheit bleibt erhalten.',
+  manualSession: 'Manuell angelegte Einheit bleibt erhalten.',
+  newOccurrence: 'Neuer Termin.',
+  sourceChanged: 'Automatisch erzeugte Planung wird an die Quellen angepasst.',
+  unchanged: 'Bestehende Einheit bleibt unverändert.',
+} as const;
+export type ScheduleReasonCode = keyof typeof SCHEDULE_REASON_TEXT;
 export const PHASES: Record<string, string> = {
   VP1: 'VP1 · Vorbereitungsphase 1',
   VP2: 'VP2 · Vorbereitungsphase 2',

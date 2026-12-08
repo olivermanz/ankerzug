@@ -28,12 +28,19 @@ import {
   MacroCycle,
   MesoCycle,
   Occurrence,
+  ScheduleReasonCode,
   Session,
   SessionType,
   Template,
   Workspace,
 } from './models';
 const DAY = 86400000;
+const phaseSessionTypes = new Map<PhaseType, SessionType>([
+  ['VP1', 'ET'],
+  ['VP2', 'KNT'],
+  ['WP', 'BAT'],
+  ['UWV', 'ZPT'],
+]);
 export function validDate(date: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '0001-01-01') return false;
   const time = Date.parse(date + 'T00:00:00Z');
@@ -393,7 +400,8 @@ export function generatePreview(
   range?: { from: string; to: string },
 ): Occurrence[] {
   const result: Occurrence[] = [];
-  if (validateCycle(cycle).length) throw new Error(validateCycle(cycle)[0]);
+  const errors = validateCycle(cycle);
+  if (errors.length) throw new Error(errors[0]);
   const existing = new Set(
     includeExisting ? [] : [...cycle.sessions.map((s) => s.occurrenceKey), ...cycle.exclusions],
   );
@@ -410,36 +418,48 @@ export function generatePreview(
       )
         continue;
       const periods = cycle.periods.filter((p) => containsDate(p, date));
-      if (slot.campOnly && !periods.some((p) => p.trainingPolicy === 'camp')) continue;
+      const camp = periods.some((p) => p.trainingPolicy === 'camp');
+      if (slot.campOnly && !camp) continue;
       const key = `${slot.id}@${date}`;
       if (existing.has(key)) continue;
       const phases = cycle.mesocycles.filter((m) => containsDate(m, date));
+      const reducedPeriods = periods.filter((period) => period.trainingPolicy === 'reduced');
+      const duration = Math.max(
+        1,
+        Math.floor(
+          (slot.defaultDuration *
+            Math.min(100, ...reducedPeriods.map((period) => period.durationPercent ?? 100))) /
+            100,
+        ),
+      );
+      const suspended = periods.some((period) => period.trainingPolicy === 'suspended');
+      const filtered = reducedPeriods.some(
+        (period) => period.retainedSlotIds !== null && !period.retainedSlotIds.includes(slot.id),
+      );
+      const ambiguous = phases.length > 1;
+      const sessionType =
+        phases.length === 1
+          ? (phaseSessionTypes.get(phases[0].type) ?? slot.sessionType)
+          : slot.sessionType;
+      const defaultPlan = {
+        duration,
+        sessionType,
+        mesoCycleId: phases.length === 1 ? phases[0].id : null,
+        selected: !suspended && !filtered,
+      };
+      const reasonCodes: ScheduleReasonCode[] = [];
+      if (suspended) reasonCodes.push('periodSuspended');
+      if (filtered) reasonCodes.push('retainedSlotFilter');
+      if (duration < slot.defaultDuration) reasonCodes.push('durationReduction');
+      if (camp) reasonCodes.push('trainingCamp');
+      if (ambiguous) reasonCodes.push('ambiguousMesocycle');
       result.push({
         key,
         slotId: slot.id,
         date,
         startTime: slot.startTime,
-        duration: Math.max(
-          1,
-          Math.floor(
-            (slot.defaultDuration *
-              Math.min(
-                100,
-                ...periods
-                  .filter((p) => p.trainingPolicy === 'reduced' && p.durationPercent !== null)
-                  .map((p) => p.durationPercent!),
-              )) /
-              100,
-          ),
-        ),
-        sessionType:
-          phases.length === 1
-            ? ((
-                { VP1: 'ET', VP2: 'KNT', WP: 'BAT', UWV: 'ZPT' } as Partial<
-                  Record<PhaseType, SessionType>
-                >
-              )[phases[0].type] ?? slot.sessionType)
-            : slot.sessionType,
+        ...defaultPlan,
+        defaultPlan,
         applyProfile: false,
         profile:
           phases.length === 1
@@ -447,17 +467,11 @@ export function generatePreview(
             : { volume: null, intensity: null, competitionSpecificity: null },
         location: slot.location,
         slotName: slot.name,
-        mesoCycleId: phases.length === 1 ? phases[0].id : null,
-        ambiguous: phases.length > 1,
+        phaseCandidateIds: phases.map(({ id }) => id),
+        ambiguous,
         periods,
-        selected: !periods.some(
-          (p) =>
-            p.trainingPolicy === 'suspended' ||
-            (p.trainingPolicy === 'reduced' &&
-              p.retainedSlotIds !== null &&
-              !p.retainedSlotIds.includes(slot.id)),
-        ),
-        reduced: periods.some((p) => p.trainingPolicy === 'reduced'),
+        reduced: reducedPeriods.length > 0,
+        reasonCodes,
       });
     }
   }
@@ -488,6 +502,11 @@ export function acceptPreview(cycle: MacroCycle, rows: Occurrence[]): void {
     );
     if (row.applyProfile) Object.assign(session, row.profile);
     session.reduced = row.reduced;
+    session.manuallyModified =
+      !row.defaultPlan.selected ||
+      row.duration !== row.defaultPlan.duration ||
+      row.sessionType !== row.defaultPlan.sessionType ||
+      row.mesoCycleId !== row.defaultPlan.mesoCycleId;
     if (!['AT', 'MT', 'M-T'].includes(row.sessionType))
       session.contents.push(newContent(0, 30, 'Aufwärmen und Einschießen'));
     session.generationBaseline = generationBaseline(session);
