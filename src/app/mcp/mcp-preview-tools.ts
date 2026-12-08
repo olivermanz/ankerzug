@@ -9,6 +9,7 @@ import {
   previewMacrocycle,
   visibleCycleWarnings,
 } from './mcp-macrocycle-preview';
+import { mesocyclePreviewSchema, previewMesocycles } from './mcp-mesocycle-preview';
 import type {
   PlanningAccess,
   PlanningPreviewStore,
@@ -55,6 +56,15 @@ export function registerPlanningPreviewTools(
 ): void {
   const { planningPreviews, readSnapshot, savePlanningCandidate } = tools;
   const epoch = planningPreviews.epoch;
+  const loadSnapshot = async () => {
+    planningPreviews.assertActive(epoch);
+    const snapshot = await readSnapshot().catch(() => {
+      throw new PlanningPreviewError('Der gespeicherte Ankerzug-Plan konnte nicht geladen werden.');
+    });
+    signal.throwIfAborted();
+    planningPreviews.assertActive(epoch);
+    return snapshot;
+  };
 
   server.registerTool(
     'preview_macrocycle',
@@ -68,14 +78,7 @@ export function registerPlanningPreviewTools(
     },
     (request) =>
       planningResult(async () => {
-        planningPreviews.assertActive(epoch);
-        const snapshot = await readSnapshot().catch(() => {
-          throw new PlanningPreviewError(
-            'Der gespeicherte Ankerzug-Plan konnte nicht geladen werden.',
-          );
-        });
-        signal.throwIfAborted();
-        planningPreviews.assertActive(epoch);
+        const snapshot = await loadSnapshot();
         const { candidate, previous, summary } = previewMacrocycle(
           snapshot,
           request,
@@ -123,6 +126,22 @@ export function registerPlanningPreviewTools(
             : { previewId: null, expectedRevision };
         return { ...confirmation, ...summary, errors, warnings, impact, unchanged };
       }),
+  );
+
+  server.registerTool(
+    'preview_mesocycles',
+    {
+      description:
+        'Berechnet die Mesozyklen und die daraus folgenden Zuordnungen gespeicherter Einheiten. ' +
+        'Mit previewId weitere Zuordnungen lesen oder gezielte edits nach phaseId vornehmen. ' +
+        'Vorhandene Phasen erst nach einer bewussten Entscheidung mit replacement=replace zum Ersetzen vormerken.',
+      annotations: { readOnlyHint: true },
+      inputSchema: mesocyclePreviewSchema,
+    },
+    (request) =>
+      planningResult(async () =>
+        previewMesocycles(await loadSnapshot(), request, planningPreviews, access, epoch),
+      ),
   );
 
   server.registerTool(

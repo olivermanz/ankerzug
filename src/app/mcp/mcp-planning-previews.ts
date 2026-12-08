@@ -19,6 +19,7 @@ interface PlanningPreview<T> {
   macrocycleId: string;
   expectedRevision: number;
   candidate: PlanningCandidate | null;
+  blockedBy?: 'planningText' | 'phaseReplacement';
   changes: PlanningChanges;
   state: T;
 }
@@ -110,6 +111,27 @@ export class PlanningPreviewStore {
     return structuredClone(preview) as PlanningPreview<T>;
   }
 
+  replace<T>(
+    previousId: string,
+    preview: PlanningPreview<T>,
+    access: PlanningAccess,
+    epoch: number,
+  ) {
+    this.assertActive(epoch);
+    const previous = this.drafts.get(previousId);
+    if (
+      !previous ||
+      previous.action !== preview.action ||
+      previous.macrocycleId !== preview.macrocycleId
+    )
+      throw new PlanningPreviewError(unknownPreview);
+    this.check(previous, access, preview.expectedRevision);
+    if (this.applying.has(previousId))
+      throw new PlanningPreviewError('Diese Vorschau wird gerade übernommen.');
+    this.drafts.delete(previousId);
+    return this.add(preview, access, epoch);
+  }
+
   async apply(
     previewId: string,
     expectedRevision: number,
@@ -129,6 +151,14 @@ export class PlanningPreviewStore {
     if (complete) return complete.result;
     const pending = this.applying.get(previewId);
     if (pending) return pending;
+    if (draft.blockedBy === 'planningText')
+      throw new PlanningPreviewError(
+        'Diese Entscheidung erfordert die Freigabe der Planungstexte.',
+      );
+    if (draft.blockedBy === 'phaseReplacement')
+      throw new PlanningPreviewError(
+        'Bitte das Ersetzen der gespeicherten Phasen in einer neuen Vorschau ausdrücklich wählen.',
+      );
     if (!draft.candidate)
       throw new PlanningPreviewError(
         'Bitte alle Entscheidungen in einer neuen Vorschau abschließen.',

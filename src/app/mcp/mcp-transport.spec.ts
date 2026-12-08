@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import fixture from '../../../fixtures/workspace-v2.json';
 import planningFixture from '../../../fixtures/mcp-planning.json';
 import type { Snapshot } from '../models';
-import { acceptPreview, generatePreview, localDate } from '../planning';
+import { acceptPreview, generatePreview, generationBaseline, localDate } from '../planning';
 import { dispatchMcp, runMcpTool, type McpAccessMode, type McpReaders } from './mcp-transport';
 import { PlanningPreviewStore } from './mcp-planning-previews';
 
@@ -110,6 +110,10 @@ describe('MCP webview dispatcher', () => {
           }),
         }),
         expect.objectContaining({
+          name: 'preview_mesocycles',
+          annotations: { readOnlyHint: true },
+        }),
+        expect.objectContaining({
           name: 'apply_planning_preview',
           annotations: expect.objectContaining({ readOnlyHint: false, idempotentHint: true }),
         }),
@@ -147,11 +151,13 @@ describe('MCP webview dispatcher', () => {
     let snapshot: Snapshot = { revision: 0, workspace: { cycles: [], templates: [] } };
     const planningPreviews = new PlanningPreviewStore();
     const savePlanningCandidate = vi.fn<McpReaders['savePlanningCandidate']>(
-      async ({ cycle }, expectedRevision, signal, authorize) => {
+      async ({ cycle, create }, expectedRevision, signal, authorize) => {
         authorize();
         signal.throwIfAborted();
         expect(expectedRevision).toBe(snapshot.revision);
-        snapshot.workspace.cycles.push(cycle);
+        const index = snapshot.workspace.cycles.findIndex(({ id }) => id === cycle.id);
+        if (create) snapshot.workspace.cycles.push(cycle);
+        else snapshot.workspace.cycles[index] = cycle;
         return ++snapshot.revision;
       },
     );
@@ -225,6 +231,167 @@ describe('MCP webview dispatcher', () => {
       nextOffset: null,
       items: [{ name: 'Donnerstagstraining', weekday: 4 }],
     });
+    const mesocycles = (await call('preview_mesocycles', { macrocycleId })).structuredContent;
+    expect(mesocycles).toMatchObject({ canApply: true, expectedRevision: 1, retainedPhases: [] });
+    expect(
+      mesocycles.phases.map(({ type, endDate }: { type: string; endDate: string }) => [
+        type,
+        endDate,
+      ]),
+    ).toEqual([
+      ['VP1', '2027-01-17'],
+      ['VP2', '2027-02-07'],
+      ['WP', '2027-02-21'],
+      ['UWV', '2027-02-28'],
+      ['UEP', '2027-03-03'],
+    ]);
+    expect(mesocycles.phases[3]).toMatchObject({
+      targetCompetitionId: preview.macrocycle.mainCompetitionId,
+    });
+    const acceptedPhases = (
+      await call('apply_planning_preview', {
+        previewId: mesocycles.previewId,
+        expectedRevision: mesocycles.expectedRevision,
+        confirmed: true,
+      })
+    ).structuredContent;
+    expect(acceptedPhases).toMatchObject({ revision: 2, counts: { mesocycles: 5 } });
+    const savedPhases = (await call('list_mesocycles', { macrocycleId }, 'read')).structuredContent;
+    expect(savedPhases.items.map(({ id }: { id: string }) => id)).toEqual(
+      acceptedPhases.ids.mesocycles,
+    );
+  });
+
+  it('requires explicit phase replacement, recalculates edited assignments and preserves legacy references', async () => {
+    const snapshot = await readFixture();
+    const [cycle] = snapshot.workspace.cycles;
+    const [automatic] = cycle.sessions;
+    automatic.generationBaseline = {
+      ...generationBaseline(automatic),
+      mesoCycleId: 'uwv-fixture-2',
+    };
+    const manual = {
+      ...structuredClone(automatic),
+      id: 'manual-editor',
+      startTime: '21:00',
+      occurrenceKey: 'manual:manual-editor',
+      manuallyModified: true,
+    };
+    cycle.sessions.push(manual);
+    cycle.goals.push({
+      ...cycle.goals[0],
+      id: 'legacy-phase-goal',
+      scope: 'mesocycle',
+      reference: 'uwv-fixture-1',
+    });
+    const planningPreviews = new PlanningPreviewStore();
+    const savePlanningCandidate = vi.fn<McpReaders['savePlanningCandidate']>(
+      async ({ cycle: projected }, expectedRevision, _signal, authorize) => {
+        authorize();
+        expect(expectedRevision).toBe(snapshot.revision);
+        snapshot.workspace.cycles[0] = projected;
+        return ++snapshot.revision;
+      },
+    );
+    const call = async (name: string, args: object) =>
+      message(
+        await rpc('tools/call', { name, arguments: args }, 'readWrite', 1, {
+          planningPreviews,
+          readSnapshot: async () => structuredClone(snapshot),
+          savePlanningCandidate,
+        }),
+      ).result;
+    const apply = (previewId: string) =>
+      call('apply_planning_preview', { previewId, expectedRevision: 1, confirmed: true });
+    const initial = (await call('preview_mesocycles', { macrocycleId: cycle.id, limit: 1 }))
+      .structuredContent;
+    expect(initial).toMatchObject({
+      canApply: false,
+      requiresReplacementDecision: true,
+      retainedPhases: [{ id: 'phase-fixture' }, { id: 'uwv-fixture-1' }],
+      replacedPhaseIds: ['uwv-fixture-2'],
+      assignments: {
+        total: 2,
+        nextOffset: 1,
+        items: [
+          {
+            sessionId: automatic.id,
+            previousMesocycleId: 'phase-fixture',
+            proposedMesocycleId: null,
+            state: 'ambiguous',
+          },
+        ],
+      },
+    });
+    expect((await apply(initial.previewId)).content[0].text).toContain('Ersetzen');
+    const secondPage = (
+      await call('preview_mesocycles', { previewId: initial.previewId, offset: 1 })
+    ).structuredContent;
+    expect(secondPage).toMatchObject({
+      previewId: initial.previewId,
+      assignments: {
+        nextOffset: null,
+        items: [{ sessionId: manual.id, state: 'retained', proposedMesocycleId: 'phase-fixture' }],
+      },
+    });
+    const phaseId = initial.phases[0].id;
+    const invalid = (
+      await call('preview_mesocycles', {
+        previewId: initial.previewId,
+        edits: [{ phaseId, targetCompetitionId: 'unknown-competition' }],
+      })
+    ).structuredContent;
+    expect(invalid).toMatchObject({
+      canApply: false,
+      errors: [expect.stringContaining('Zielreferenz')],
+    });
+    const revised = (
+      await call('preview_mesocycles', {
+        previewId: invalid.previewId,
+        replacement: 'replace',
+        edits: [
+          {
+            phaseId,
+            startDate: '2026-09-30',
+            type: 'VP2',
+            targetCompetitionId: null,
+            volume: 5,
+            intensity: null,
+          },
+        ],
+      })
+    ).structuredContent;
+    expect(revised).toMatchObject({
+      canApply: true,
+      replacement: 'replace',
+      phases: [
+        { id: phaseId, startDate: '2026-09-30', type: 'VP2', volume: 5, intensity: null },
+        ...revised.phases.slice(1),
+      ],
+      assignments: {
+        items: [
+          { sessionId: automatic.id, state: 'unique', proposedMesocycleId: 'phase-fixture' },
+          { sessionId: manual.id, state: 'retained', proposedMesocycleId: 'phase-fixture' },
+        ],
+      },
+    });
+    expect(revised.warnings).toEqual(
+      expect.arrayContaining([expect.stringContaining('überlappende Mesozyklen')]),
+    );
+    expect(revised.previewId).not.toBe(initial.previewId);
+    expect((await apply(initial.previewId)).isError).toBe(true);
+    expect((await apply(invalid.previewId)).isError).toBe(true);
+    expect(savePlanningCandidate).not.toHaveBeenCalled();
+    expect((await apply(revised.previewId)).structuredContent).toMatchObject({ revision: 2 });
+    expect(savePlanningCandidate).toHaveBeenCalledTimes(1);
+    const accepted = snapshot.workspace.cycles[0];
+    expect(accepted.mesocycles.find(({ id }) => id === 'phase-fixture')?.legacyArrowCount).toBe(80);
+    expect(accepted.goals).toEqual(cycle.goals);
+    expect(accepted.sessions).toEqual([automatic, manual]);
+    expect(
+      (await call('preview_mesocycles', { previewId: revised.previewId, replacement: 'replace' }))
+        .isError,
+    ).toBe(true);
   });
 
   it('surfaces period and schedule impacts without exposing saved planning text', async () => {

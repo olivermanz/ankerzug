@@ -84,6 +84,7 @@ import {
 import type { IndividualTrainingPdfOptions } from './pdf/individual-training-pdf-options';
 import type { SessionPdfOrientation } from './pdf/session-pdf-orientation';
 import { projectSessionPlan, type SessionPlan } from './session-planning';
+import { phaseAssignmentPreview, projectPhaseAssignments } from './phase-assignment';
 import {
   PlanningPreviewError,
   publishPlanningChanges,
@@ -214,40 +215,12 @@ export class PlannerService {
   proposal(cycle: MacroCycle): MesoCycle[] {
     return phaseProposal(cycle);
   }
-  phaseAssignmentPreview(cycle: MacroCycle, phases: MesoCycle[]) {
-    const retainedIds = new Set([
-      ...cycle.sessions
-        .filter((s) => s.manuallyModified && s.mesoCycleId)
-        .map((s) => s.mesoCycleId),
-      ...cycle.goals.filter((g) => g.scope === 'mesocycle').map((g) => g.reference),
-    ]);
-    const retained = cycle.mesocycles.filter(
-      (m) => retainedIds.has(m.id) && !phases.some((p) => p.id === m.id),
-    );
-    const next = [...phases, ...retained];
-    return {
-      phases: next,
-      retained,
-      assignments: cycle.sessions.map((s) => {
-        const matches = next.filter((m) => s.date >= m.startDate && s.date <= m.endDate);
-        return {
-          session: s,
-          previous: s.mesoCycleId,
-          next: s.manuallyModified ? s.mesoCycleId : matches.length === 1 ? matches[0].id : null,
-          retained: s.manuallyModified,
-        };
-      }),
-    };
-  }
+  readonly phaseAssignmentPreview = phaseAssignmentPreview;
   acceptPhases(cycle: MacroCycle, phases: MesoCycle[], replace = false): void {
     if (cycle.mesocycles.length && !replace)
       throw new Error('Vorhandene Phasen nur nach bewusster Bestätigung ersetzen.');
     const preview = this.phaseAssignmentPreview(cycle, phases);
-    const errors = validateCycle({
-      ...cycle,
-      mesocycles: preview.phases,
-      sessions: preview.assignments.map((a) => ({ ...a.session, mesoCycleId: a.next })),
-    });
+    const errors = validateCycle(projectPhaseAssignments(cycle, preview));
     if (errors.length) throw new Error(errors[0]);
     cycle.mesocycles = preview.phases;
     for (const assignment of preview.assignments) assignment.session.mesoCycleId = assignment.next;
