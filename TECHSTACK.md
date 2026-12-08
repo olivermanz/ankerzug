@@ -262,3 +262,11 @@ byte structure, IDs and references; Angular performs full PDF usability checks.
 - Use the official Tauri Clipboard Manager 2 plugin for copying tokens with
   a main-window-only native command. It provides platform clipboard
   support independently of webview origin and browser clipboard permission.
+
+### Session PDF download in MCP clients
+
+The session PDF tool also advertises a small [MCP Apps UI](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)
+using static HTML and the standard host messaging protocol. It requests a
+download from a supporting host after the user clicks the PDF button. It uses
+the PDF already returned by the tool, with no external assets, network requests
+from the iframe, or additional dependency.

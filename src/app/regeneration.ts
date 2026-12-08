@@ -16,7 +16,7 @@ function recorded(session: Session): boolean {
   );
 }
 
-function protectedSession(cycle: MacroCycle, session: Session): boolean {
+export function protectedSession(cycle: MacroCycle, session: Session): boolean {
   const baseline = session.generationBaseline && structuredClone(session.generationBaseline);
   // Phase deletion clears the live reference; historical baseline references remain metadata.
   if (baseline?.mesoCycleId && !cycle.mesocycles.some((m) => m.id === baseline.mesoCycleId))

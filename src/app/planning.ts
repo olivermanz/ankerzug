@@ -377,13 +377,19 @@ export function createManualSession(cycle: MacroCycle, draft: ManualSessionDraft
   );
 }
 
-export function generatePreview(cycle: MacroCycle, includeExisting = false): Occurrence[] {
+export function generatePreview(
+  cycle: MacroCycle,
+  includeExisting = false,
+  range?: { from: string; to: string },
+): Occurrence[] {
   const result: Occurrence[] = [];
   if (validateCycle(cycle).length) throw new Error(validateCycle(cycle)[0]);
   const existing = new Set(
     includeExisting ? [] : [...cycle.sessions.map((s) => s.occurrenceKey), ...cycle.exclusions],
   );
-  for (let day = dayNumber(cycle.startDate); day <= dayNumber(cycle.endDate); day++) {
+  const firstDay = dayNumber(range && range.from > cycle.startDate ? range.from : cycle.startDate);
+  const lastDay = dayNumber(range && range.to < cycle.endDate ? range.to : cycle.endDate);
+  for (let day = firstDay; day <= lastDay; day++) {
     const date = dateAt(day);
     const weekday = new Date(day * DAY).getUTCDay();
     for (const slot of cycle.slots) {

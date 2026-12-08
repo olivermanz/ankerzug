@@ -3,6 +3,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { Channel, isTauri } from '@tauri-apps/api/core';
 import { DataAccessService } from '../data-access.service';
 import { DiagnosticsService } from '../diagnostics.service';
+import { PlannerService } from '../planner.service';
 import type { McpImportRequest } from './mcp-import-tools';
 import type { McpAccessMode, McpRequest } from './mcp-transport';
 
@@ -35,6 +36,7 @@ export function mcpError(error: unknown): string {
 export class McpService {
   private readonly data = inject(DataAccessService);
   private readonly diagnostics = inject(DiagnosticsService);
+  private readonly planner = inject(PlannerService);
   private readonly pending = signal<McpImportRequest | null>(null);
   readonly pendingImport = this.pending.asReadonly();
 
@@ -71,6 +73,25 @@ export class McpService {
     const response = await dispatch(request, {
       readAppVersion: getVersion,
       readSnapshot: () => this.data.load(),
+      saveSessionPlan: (plan, signal) => this.planner.saveSessionPlan(plan, signal),
+      buildSessionPdf: async (macrocycleId, sessionId, orientation) => {
+        const { workspace } = await this.data.load();
+        const cycle = workspace.cycles.find(({ id }) => id === macrocycleId);
+        const session = cycle?.sessions.find(({ id }) => id === sessionId);
+        if (!cycle || !session) throw new Error('Trainingseinheit nicht gefunden.');
+        const [{ buildSessionPdf }, useGoals] = await Promise.all([
+          import('../pdf/session-pdf'),
+          this.data.loadUseGoals(),
+        ]);
+        return buildSessionPdf(
+          cycle,
+          session,
+          workspace.games ?? [],
+          useGoals,
+          orientation,
+          (content) => this.planner.contentAttachmentBytes(content),
+        );
+      },
       readRecentDiagnostics: (limit) => this.diagnostics.recent(limit),
       requestImport: (importRequest) => {
         if (this.pending()) throw new Error('Review or cancel the pending import in Ankerzug.');
