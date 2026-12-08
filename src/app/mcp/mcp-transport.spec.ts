@@ -19,6 +19,8 @@ const readers: McpReaders = {
   readSnapshot: readFixture,
   readRecentDiagnostics: () => [],
   requestImport: () => undefined,
+  saveSessionPlan: vi.fn(),
+  buildSessionPdf: vi.fn(),
 };
 
 function rpc(
@@ -99,12 +101,131 @@ describe('MCP webview dispatcher', () => {
           annotations: expect.objectContaining({ readOnlyHint: false }),
         }),
         expect.objectContaining({
+          name: 'find_training_session_appointments',
+          annotations: { readOnlyHint: true },
+        }),
+        expect.objectContaining({
+          name: 'create_training_session',
+          annotations: expect.objectContaining({ readOnlyHint: false, destructiveHint: true }),
+        }),
+        expect.objectContaining({
+          name: 'export_training_session_pdf',
+          annotations: { readOnlyHint: true },
+          _meta: { ui: { resourceUri: 'ui://ankerzug/session-pdf.html' } },
+        }),
+        expect.objectContaining({
           name: 'list_recent_diagnostics',
           annotations: { readOnlyHint: true },
         }),
       ]);
       expect(readSnapshot).not.toHaveBeenCalled();
     }
+  });
+
+  it('finds an open slot, honors holidays, and only shows inactive entries for exact times', async () => {
+    const find = async (from: string, to: string, startTime?: string) =>
+      message(
+        await rpc('tools/call', {
+          name: 'find_training_session_appointments',
+          arguments: { from, to, startTime },
+        }),
+      ).result.structuredContent;
+
+    expect(await find('2026-10-05', '2026-10-11')).toMatchObject({
+      expectedRevision: 1,
+      appointments: [
+        { kind: 'slot', slotId: 'slot-fixture', date: '2026-10-06', startTime: '18:00' },
+      ],
+    });
+    expect((await find('2026-10-05', '2026-10-11')).appointments[0]).not.toHaveProperty('name');
+    expect((await find('2026-10-12', '2026-10-18')).appointments).toEqual([]);
+    expect((await find('2026-09-29', '2026-09-29')).appointments).toEqual([]);
+    expect((await find('2026-09-29', '2026-09-29', '18:00')).appointments).toMatchObject([
+      {
+        kind: 'existing',
+        sessionId: 'session-fixture',
+        requiresOverwrite: true,
+        status: 'completed',
+      },
+    ]);
+  });
+
+  it('rejects unauthorized writes and returns a PDF resource only with planning-text sharing', async () => {
+    const saveSessionPlan = vi.fn();
+    const write = {
+      name: 'create_training_session',
+      arguments: {
+        macrocycleId: 'cycle-fixture',
+        date: '2026-10-06',
+        startTime: '17:00',
+        target: { kind: 'manual', confirmWithoutSlot: true },
+        expectedRevision: 1,
+        name: 'Technik',
+        sessionType: 'ET',
+        plannedDuration: 60,
+        blocks: [{ durationMinutes: 45, content: 'Schussablauf' }],
+      },
+    };
+    expect(
+      message(await rpc('tools/call', write, 'read', 1, { saveSessionPlan })).result.isError,
+    ).toBe(true);
+    expect(saveSessionPlan).not.toHaveBeenCalled();
+
+    const buildSessionPdf = vi.fn().mockResolvedValue({
+      filename: 'Training.pdf',
+      bytes: new Uint8Array([37, 80, 68, 70, 45]),
+    });
+    const pdf = {
+      name: 'export_training_session_pdf',
+      arguments: { macrocycleId: 'cycle-fixture', sessionId: 'session-fixture' },
+    };
+    const exportPdf = async (orientation: 'portrait' | 'landscape', sharePlanningText: boolean) =>
+      message(
+        await rpc(
+          'tools/call',
+          { ...pdf, arguments: { ...pdf.arguments, orientation } },
+          'read',
+          1,
+          { buildSessionPdf },
+          sharePlanningText,
+        ),
+      ).result;
+    expect((await exportPdf('portrait', false)).isError).toBe(true);
+    const missingOrientation = message(
+      await rpc('tools/call', pdf, 'read', 1, { buildSessionPdf }, true),
+    );
+    expect(missingOrientation.result?.isError ?? Boolean(missingOrientation.error)).toBe(true);
+    expect(buildSessionPdf).not.toHaveBeenCalled();
+    const uri = 'ui://ankerzug/session-pdf.html';
+    const { contents } = message(await rpc('resources/read', { uri })).result;
+    expect(contents).toEqual([
+      {
+        uri,
+        mimeType: 'text/html;profile=mcp-app',
+        text: expect.stringContaining('ui/download-file'),
+      },
+    ]);
+    const { content } = await exportPdf('portrait', true);
+    expect(buildSessionPdf).toHaveBeenLastCalledWith(
+      'cycle-fixture',
+      'session-fixture',
+      'portrait',
+    );
+    const landscape = await exportPdf('landscape', true);
+    expect(buildSessionPdf).toHaveBeenLastCalledWith(
+      'cycle-fixture',
+      'session-fixture',
+      'landscape',
+    );
+    expect(landscape.content[1]).toMatchObject({ type: 'resource' });
+    expect(content[1]).toMatchObject({
+      type: 'resource',
+      resource: {
+        uri: 'ankerzug://export/trainingseinheit/session-fixture/Training.pdf',
+        mimeType: 'application/pdf',
+        blob: 'JVBERi0=',
+      },
+    });
   });
 
   it('serves error help without diagnostic consent and gates both diagnostic payloads', async () => {

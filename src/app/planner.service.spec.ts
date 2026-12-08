@@ -7,6 +7,7 @@ import compatibilityBackup from '../../fixtures/workspace-v2.json';
 import { newGame, workspaceBlocks } from './games/games';
 import { timelinePreview } from './timeline';
 import { Backup, SaveInput, Snapshot } from './models';
+import type { SessionPlan } from './session-planning';
 const valid = () => {
   const c = newCycle();
   c.name = 'Saison';
@@ -103,6 +104,54 @@ describe('serialized autosave', () => {
     expect(access.save.mock.lastCall![0].attachments).toEqual([
       { id: content.attachment!.id, bytes: [3] },
     ]);
+  });
+
+  it('saves a session plan atomically and guards stale, unconfirmed and failed overwrites', async () => {
+    const cycle = service.workspace().cycles[0];
+    const signal = new AbortController().signal;
+    const plan: SessionPlan = {
+      macrocycleId: cycle.id,
+      expectedRevision: 1,
+      date: cycle.startDate,
+      startTime: '19:00',
+      target: { kind: 'manual', confirmWithoutSlot: true },
+      name: 'Technik',
+      sessionType: 'ET',
+      plannedDuration: 60,
+      blocks: [
+        { durationMinutes: 30, content: 'Schussablauf' },
+        { category: 'Pause', durationMinutes: 5, content: 'Pause' },
+        { durationMinutes: 25, content: 'Wiederholung' },
+      ],
+    };
+    const session = await service.saveSessionPlan(plan, signal);
+    expect(session.contents.map(({ startOffsetMinutes }) => startOffsetMinutes)).toEqual([
+      0, 30, 35,
+    ]);
+    expect(access.save).toHaveBeenCalledTimes(1);
+    expect(access.save.mock.lastCall![0].workspace.cycles[0].sessions).toEqual([session]);
+    await expect(service.saveSessionPlan(plan, signal)).rejects.toThrow('erneut prüfen');
+
+    const update: SessionPlan = {
+      ...plan,
+      expectedRevision: 2,
+      name: 'Neuer Plan',
+      target: { kind: 'existing', sessionId: session.id },
+    };
+    await expect(service.saveSessionPlan(update, signal)).rejects.toThrow('Überschreiben');
+    update.target = { kind: 'existing', sessionId: session.id, confirmOverwrite: true };
+    access.save.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await expect(service.saveSessionPlan(update, signal)).rejects.toThrow('Storage unavailable');
+    expect(cycle.sessions).toEqual([session]);
+
+    const updated = await service.saveSessionPlan(update, signal);
+    expect(updated).toMatchObject({
+      id: session.id,
+      startTime: session.startTime,
+      status: 'planned',
+      name: 'Neuer Plan',
+    });
+    expect(cycle.sessions).toEqual([updated]);
   });
 
   it('keeps manual schedules independent from slot generation and historical exclusions', async () => {

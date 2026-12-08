@@ -913,6 +913,36 @@ ZIPs in the native executable and saves the selected archive through a native
 dialog in **Export & Import → KI-Import vorbereiten**. The download works
 offline and has no dependency on the workspace or MCP.
 
+The conversational workflow uses three tools and the instructions in
+`ankerzug://domain/trainingseinheiten`. `find_training_session_appointments`
+returns exact or date-range candidates from the persisted plan and Angular slot
+generation, with the current workspace revision. Range suggestions omit
+inactive appointments. An exact date and start time also expose inactive
+appointments to support conflict resolution. Slot candidates respect exclusions
+and configured special periods. Candidate names and custom type labels follow
+the saved MCP planning-text permission.
+
+`create_training_session` requires authenticated read-write access. The chat
+collects the draft and asks for confirmation before submitting it. The typed
+target distinguishes a slot occurrence, confirmed manual creation and an existing
+session. Replacing a protected existing plan additionally requires explicit
+overwrite confirmation. The Angular planner waits for outstanding autosaves,
+checks the expected revision and current appointment, then validates and saves
+one workspace change through the existing atomic SQLite save. The response
+contains the identifiers of the saved session. Updating a session retains its
+identity, appointment and status. Replacing blocks with recorded actual data is
+rejected.
+
+`export_training_session_pdf` requires the existing planning-text sharing
+permission. It renders a saved session, including its existing PDF attachments,
+with the same A4 portrait and landscape layouts and goal-display setting as the
+desktop viewer. The tool requires the selected `orientation` (`portrait` or
+`landscape`). The chat asks for the orientation after PDF consent if the user
+has yet to choose it. The tool returns the file directly as an embedded MCP `application/pdf` resource using
+the existing 20 MiB PDF limit. It also exposes a static MCP Apps component with
+a download button. Supporting hosts save the file through the MCP Apps download
+request. The component receives the existing tool result through the host.
+
 The `import_training_session` tool accepts the filename of a single-template
 `.vorlagen.json` package and the target macrocycle and session IDs. It queues a
 request in the main window only in authenticated read-write mode. The local
