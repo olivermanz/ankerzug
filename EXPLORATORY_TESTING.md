@@ -547,7 +547,15 @@ The trace should contain a successful `mcp_tool_call` for
 `version`. Compare it with the running application's version in **Info**.
 Confirm that the tool works in both **Lesen** and **Lesen und Schreiben**.
 Run concurrent calls with distinct JSON-RPC IDs and verify both replies.
-Write denial is checked with an internal test double.
+Verify that `import_training_session` returns a tool error in read-only mode.
+With authenticated read-write access, prepare the MCP import directory from
+**Einstellungen → MCP** and copy `fixtures/templates-package-v1.json` to it.
+Call the tool with the basename and valid macrocycle and session IDs. Verify
+that cancellation leaves the plan unchanged, then queue it again, click
+**Paket prüfen** and append the blocks. Verify the appointment and template
+library are unchanged. Restart after autosave and verify the imported block is
+present. Try a different package type, a filename with a path component and a
+stale preview. Each must fail without changing the plan.
 
 With the same authenticated client in each access mode, list the resources
 and read `ankerzug://domain/trainingsplanung`,

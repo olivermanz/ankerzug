@@ -17,6 +17,14 @@
       @if (!status.settings.authentication) {
         <p class="mcp-warning" role="alert">Ihr MCP Endpunkt ist ungeschützt</p>
       }
+      @if (status.importDirectory; as directory) {
+        <p>
+          MCP-Importordner <code>{{ directory }}</code>
+        </p>
+        <button type="button" (click)="prepareImportDirectory()" [disabled]="busy()">
+          Importordner vorbereiten
+        </button>
+      }
       <form (ngSubmit)="save(settings)">
         <div class="form-grid">
           <label class="mcp-check">
