@@ -78,7 +78,10 @@ export class McpService {
       readSnapshot: () => this.data.load(),
       planningPreviews: this.planningPreviews,
       savePlanningCandidate: (candidate, revision, signal, authorize) =>
-        this.planner.savePlanningCandidate(candidate, revision, signal, authorize),
+        this.planner.savePlanningCandidate(candidate, revision, signal, () => {
+          this.planningPreviews.assertActive(planningAccessEpoch);
+          authorize();
+        }),
       saveSessionPlan: (plan, signal, sharePlanningText) =>
         this.planner.saveSessionPlan(plan, signal, sharePlanningText, () =>
           this.planningPreviews.assertActive(planningAccessEpoch),

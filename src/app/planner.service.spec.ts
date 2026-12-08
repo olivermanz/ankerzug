@@ -141,6 +141,57 @@ describe('serialized autosave', () => {
     expect(cycle.name).not.toBe(proposal.cycle.name);
   });
 
+  it('retains individual tasks added from MCP and the desktop during the same save', async () => {
+    const [cycle] = service.workspace().cycles;
+    const profile = {
+      id: 'archer',
+      name: 'Klaus',
+      bowClass: 'Blankbogen',
+      ageClass: 'schuetze',
+    } as const;
+    service.saveIndividualTrainingProfile(cycle.id, profile);
+    await service.settled();
+    const plan = cycle.individualPlans![0];
+    const task = {
+      id: 'mcp-task',
+      title: 'Bogengriff',
+      sessionType: 'ET',
+      description: '',
+      startDate: null,
+      endDate: null,
+      arrowCount: 18,
+      status: 'open',
+    } as const;
+    const desktopTask = { ...task, id: 'desktop-task', title: 'Anker' };
+    let finish!: () => void;
+    let writing!: () => void;
+    const writeStarted = new Promise<void>((resolve) => (writing = resolve));
+    access.save.mockImplementationOnce(
+      (input: SaveInput) =>
+        new Promise<Snapshot>((resolve) => {
+          finish = () => resolve({ revision: 3, workspace: input.workspace });
+          writing();
+        }),
+    );
+    const applying = service.savePlanningCandidate(
+      { cycle: { ...cycle, individualPlans: [{ ...plan, tasks: [task] }] }, create: false },
+      2,
+      new AbortController().signal,
+      () => undefined,
+    );
+    await writeStarted;
+    service.saveIndividualTrainingTask(cycle.id, plan.id, desktopTask);
+    finish();
+    await expect(applying).resolves.toBe(3);
+    await service.settled();
+    expect(cycle.individualPlans![0]).toBe(plan);
+    expect(plan.tasks).toEqual([desktopTask, task]);
+    expect(access.save.mock.lastCall![0].workspace.cycles[0].individualPlans[0].tasks).toEqual([
+      desktopTask,
+      task,
+    ]);
+  });
+
   it('only accepts one of two detached planning candidates at the same revision', async () => {
     const [cycle] = service.workspace().cycles;
     const accept = (name: string) =>
