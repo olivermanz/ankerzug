@@ -78,15 +78,18 @@ describe('serialized autosave', () => {
       create: false,
     };
     let finish!: () => void;
+    let writing!: () => void;
+    const writeStarted = new Promise<void>((resolve) => (writing = resolve));
     access.save.mockImplementationOnce(
       (input: SaveInput) =>
         new Promise<Snapshot>((resolve) => {
           finish = () => resolve({ revision: 2, workspace: input.workspace });
+          writing();
         }),
     );
     const signal = new AbortController().signal;
     const applying = service.savePlanningCandidate(proposal, 1, signal, () => undefined);
-    await Promise.resolve();
+    await writeStarted;
     expect(cycle.name).not.toBe(proposal.cycle.name);
     const unrelated = valid();
     service.workspace.set({ ...service.workspace(), cycles: [cycle, unrelated] });
@@ -109,10 +112,13 @@ describe('serialized autosave', () => {
       create: false,
     };
     let reject!: () => void;
+    let writing!: () => void;
+    const writeStarted = new Promise<void>((resolve) => (writing = resolve));
     access.save.mockImplementationOnce(
       () =>
         new Promise((_resolve, fail) => {
           reject = () => fail({ code: 'storage', message: 'A private database path' });
+          writing();
         }),
     );
     const applying = service.savePlanningCandidate(
@@ -121,7 +127,7 @@ describe('serialized autosave', () => {
       new AbortController().signal,
       () => undefined,
     );
-    await Promise.resolve();
+    await writeStarted;
     cycle.competitions[0].name = 'Desktop-Wettkampf';
     service.changed();
     reject();
@@ -249,7 +255,9 @@ describe('serialized autosave', () => {
     await expect(service.saveSessionPlan(update, signal)).rejects.toThrow('Überschreiben');
     update.target = { kind: 'existing', sessionId: session.id, confirmOverwrite: true };
     access.save.mockRejectedValueOnce(new Error('Storage unavailable'));
-    await expect(service.saveSessionPlan(update, signal)).rejects.toThrow('Storage unavailable');
+    await expect(service.saveSessionPlan(update, signal)).rejects.toThrow(
+      'konnte nicht gespeichert werden',
+    );
     expect(cycle.sessions).toEqual([session]);
 
     const updated = await service.saveSessionPlan(update, signal);

@@ -1,11 +1,22 @@
-import { DEFAULT_CATEGORY_CATALOG, type MacroCycle, type Session, type Snapshot } from './models';
+import {
+  DEFAULT_CATEGORY_CATALOG,
+  PHASES,
+  phaseFor,
+  type MacroCycle,
+  type MesoCycle,
+  type Session,
+  type Snapshot,
+} from './models';
 import {
   acceptPreview,
   captureOriginalPlan,
   createManualSession,
+  fillOpenProfile,
   generatePreview,
   localDate,
   newContent,
+  sessionProfile,
+  suggestedProfile,
 } from './planning';
 import { protectedSession } from './regeneration';
 
@@ -28,6 +39,8 @@ export interface SessionPlan {
   name: string;
   sessionType: string;
   plannedDuration: number;
+  mesocycleId?: string | null;
+  acceptSuggestedProfile?: boolean;
   blocks: Array<{
     category?: string;
     durationMinutes: number;
@@ -42,6 +55,56 @@ function availableSlots(cycle: MacroCycle, from: string, to: string, startTime?:
   return generatePreview(cycle, false, { from, to }).filter(
     (row) => row.selected && (startTime === undefined || row.startTime === startTime),
   );
+}
+
+function phaseAtAppointment(cycle: MacroCycle, date: string, savedMesocycleId: string | null) {
+  const candidates = cycle.mesocycles.filter(
+    (phase) => phase.startDate <= date && date <= phase.endDate,
+  );
+  const saved = cycle.mesocycles.find(({ id }) => id === savedMesocycleId);
+  return { candidates, saved, phase: saved ?? (candidates.length === 1 ? candidates[0] : null) };
+}
+
+function sharedPhaseType(phase: MesoCycle, sharePlanningText: boolean): boolean {
+  return sharePlanningText || Object.hasOwn(PHASES, phase.type);
+}
+
+function appointmentPhaseContext(
+  cycle: MacroCycle,
+  date: string,
+  mesocycleId: string | null,
+  sharePlanningText: boolean,
+) {
+  const { candidates, saved, phase } = phaseAtAppointment(cycle, date, mesocycleId);
+  const phaseAssignment = saved
+    ? 'saved'
+    : phase
+      ? 'suggested'
+      : candidates.length > 1
+        ? 'ambiguous'
+        : 'unassigned';
+  return {
+    mesocycleId,
+    phaseAssignment,
+    candidateMesocycleIds: candidates.map(({ id }) => id),
+    mesocycle: phase
+      ? {
+          id: phase.id,
+          startDate: phase.startDate,
+          endDate: phase.endDate,
+          ...(sharedPhaseType(phase, sharePlanningText)
+            ? { type: phase.type }
+            : { typeHidden: true }),
+          ...(sharePlanningText
+            ? {
+                name: phase.name,
+                typeLabel: phaseFor(cycle.planning, phase.type)?.label,
+              }
+            : {}),
+        }
+      : null,
+    suggestedProfile: phase ? suggestedProfile(cycle, phase, date) : null,
+  };
 }
 
 export function findSessionAppointments(
@@ -79,6 +142,8 @@ export function findSessionAppointments(
         sessionType: knownTypes.has(session.sessionType) ? session.sessionType : undefined,
         status: session.status,
         requiresOverwrite: protectedSession(cycle, session),
+        ...appointmentPhaseContext(cycle, session.date, session.mesoCycleId, sharePlanningText),
+        plannedProfile: sessionProfile(session),
         ...(sharePlanningText ? { name: session.name } : {}),
       })),
       ...availableSlots(cycle, from, to, startTime)
@@ -97,6 +162,8 @@ export function findSessionAppointments(
           plannedDuration: row.duration,
           sessionType: knownTypes.has(row.sessionType) ? row.sessionType : undefined,
           reduced: row.reduced,
+          ...appointmentPhaseContext(cycle, row.date, null, sharePlanningText),
+          plannedProfile: null,
           ...(sharePlanningText ? { name: row.slotName } : {}),
         })),
     ];
@@ -108,6 +175,12 @@ export function findSessionAppointments(
       macrocycleId: cycle.id,
       from: cycle.startDate,
       to: cycle.endDate,
+      availableMesocycleIds: cycle.mesocycles
+        .filter((phase) => sharedPhaseType(phase, sharePlanningText))
+        .map(({ id }) => id),
+      ...(exact && from >= cycle.startDate && from <= cycle.endDate
+        ? { phaseAtDate: appointmentPhaseContext(cycle, from, null, sharePlanningText) }
+        : {}),
       ...(sharePlanningText ? { name: cycle.name } : {}),
     })),
     sessionTypes: categories
@@ -125,6 +198,7 @@ export function projectSessionPlan(
   plan: SessionPlan,
   sessionTypes: readonly string[],
   contentCategories: readonly string[],
+  sharePlanningText = false,
 ): { session: Session; previous?: Session } {
   const { target, date, startTime, name, sessionType, plannedDuration } = plan;
   const matches = cycle.sessions.filter(
@@ -168,6 +242,20 @@ export function projectSessionPlan(
 
   if (!name.trim() || !sessionTypes.includes(sessionType))
     throw new Error('Bitte Name und gültigen Schwerpunkt der Trainingseinheit wählen.');
+  if (plan.mesocycleId !== undefined) {
+    const phase = cycle.mesocycles.find(({ id }) => id === plan.mesocycleId);
+    if (plan.mesocycleId !== null && !phase)
+      throw new Error('Der Mesozyklus gehört nicht zum gewählten Makrozyklus.');
+    if (phase && !sharedPhaseType(phase, sharePlanningText))
+      throw new Error('Benutzerdefinierte Phasentypen erfordern die Freigabe der Planungstexte.');
+    session.mesoCycleId = plan.mesocycleId;
+  }
+  if (plan.acceptSuggestedProfile) {
+    const { phase } = phaseAtAppointment(cycle, date, session.mesoCycleId);
+    if (!phase || plan.mesocycleId === null)
+      throw new Error('Für ein Vorschlagsprofil bitte einen Mesozyklus zuordnen.');
+    Object.assign(session, fillOpenProfile(session, suggestedProfile(cycle, phase, date)));
+  }
   let offset = 0;
   const contents = plan.blocks.map((block) => {
     const category = block.category ?? sessionType;

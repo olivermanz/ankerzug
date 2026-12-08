@@ -361,11 +361,13 @@ export class PlannerService {
     return this.saveSession(cycle, session);
   }
 
-  async saveSessionPlan(plan: SessionPlan, signal: AbortSignal): Promise<Session> {
-    do {
-      await this.settled();
-      signal.throwIfAborted();
-    } while (this.writing || this.savedVersion !== this.changeVersion);
+  async saveSessionPlan(
+    plan: SessionPlan,
+    signal: AbortSignal,
+    sharePlanningText = false,
+    authorize = () => {},
+  ): Promise<Session> {
+    await this.settlePlanningWrites(signal);
     if (!this.ready() || this.revision !== plan.expectedRevision)
       throw new Error('Die Planung wurde geändert. Bitte den Termin erneut prüfen.');
     const workspace = this.workspace();
@@ -376,24 +378,21 @@ export class PlannerService {
       plan,
       this.sessionTypes(),
       this.contentCategories(),
+      sharePlanningText,
     );
     const sessions = previous
       ? cycle.sessions.map((entry) => (entry === previous ? session : entry))
       : [...cycle.sessions, session];
-    const validated = validateWorkspace({
-      ...workspace,
-      cycles: workspace.cycles.map((entry) => (entry === cycle ? { ...cycle, sessions } : entry)),
-    });
-    if (validated.length) throw new Error(validated[0]);
-    return this.saveSession(cycle, session, previous);
+    await this.savePlanningCandidate(
+      { cycle: { ...cycle, sessions }, create: false },
+      plan.expectedRevision,
+      signal,
+      authorize,
+    );
+    return session;
   }
 
-  async savePlanningCandidate(
-    proposal: PlanningCandidate,
-    expectedRevision: number,
-    signal: AbortSignal,
-    authorize: () => void,
-  ): Promise<number> {
+  private async settlePlanningWrites(signal: AbortSignal): Promise<void> {
     try {
       do {
         await this.settled();
@@ -405,6 +404,17 @@ export class PlannerService {
         cause: error,
       });
     }
+  }
+
+  async savePlanningCandidate(
+    proposal: PlanningCandidate,
+    expectedRevision: number,
+    signal: AbortSignal,
+    authorize: () => void,
+  ): Promise<number> {
+    await this.settlePlanningWrites(signal);
+    while (this.writing || this.savedVersion !== this.changeVersion)
+      await this.settlePlanningWrites(signal);
     if (!this.ready() || this.revision !== expectedRevision)
       throw new PlanningPreviewError(
         'Die Planung wurde geändert. Bitte eine neue Vorschau erstellen und bestätigen.',

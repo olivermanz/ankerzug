@@ -72,13 +72,17 @@ export class McpService {
     request: McpRequest,
     dispatch: typeof import('./mcp-transport').dispatchMcp,
   ): Promise<void> {
+    const planningAccessEpoch = this.planningPreviews.epoch;
     const response = await dispatch(request, {
       readAppVersion: getVersion,
       readSnapshot: () => this.data.load(),
       planningPreviews: this.planningPreviews,
       savePlanningCandidate: (candidate, revision, signal, authorize) =>
         this.planner.savePlanningCandidate(candidate, revision, signal, authorize),
-      saveSessionPlan: (plan, signal) => this.planner.saveSessionPlan(plan, signal),
+      saveSessionPlan: (plan, signal, sharePlanningText) =>
+        this.planner.saveSessionPlan(plan, signal, sharePlanningText, () =>
+          this.planningPreviews.assertActive(planningAccessEpoch),
+        ),
       buildSessionPdf: async (macrocycleId, sessionId, orientation) => {
         const { workspace } = await this.data.load();
         const cycle = workspace.cycles.find(({ id }) => id === macrocycleId);

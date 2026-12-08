@@ -2,7 +2,7 @@ import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { DEFAULT_CATEGORY_CATALOG, PERIOD_TYPES, PHASES, phaseFor, POLICIES } from '../models';
 import type { Content, MacroCycle, Snapshot } from '../models';
-import { localDate, validDate } from '../planning';
+import { localDate, plannedArrowTotals, sessionProfile, validDate } from '../planning';
 import { projectTrainingSlot } from './mcp-macrocycle-preview';
 
 const date = z.iso.date().refine(validDate, 'Expected a real calendar date in YYYY-MM-DD format.');
@@ -334,7 +334,9 @@ export function registerPlanningTools(
           volume: session.volume,
           intensity: session.intensity,
           competitionSpecificity: session.competitionSpecificity,
+          plannedProfile: sessionProfile(session),
           plannedArrowCount: session.plannedArrowCount,
+          plannedArrows: plannedArrowTotals(session),
           ...privateFields({
             name: session.name,
             notes: session.notes,
