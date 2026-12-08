@@ -61,6 +61,15 @@ describe('typed IPC commands', () => {
       bytes: [65],
     });
   });
+  it.each(['templates', 'games'] as const)(
+    'saves the bundled %s skill without supplying a path or bytes',
+    async (skill) => {
+      mocks.invoke.mockResolvedValueOnce(null);
+      await expect(access().saveImportSkill(skill)).resolves.toBeNull();
+      expect(mocks.invoke).toHaveBeenLastCalledWith('save_import_skill', { skill });
+    },
+  );
+
   it('saves the calling viewer document only on request, without accepting paths or bytes', async () => {
     const dataAccess = access();
     mocks.invoke.mockResolvedValueOnce(null);

@@ -122,7 +122,7 @@
       ></app-exports>
     }
     @if (tab() === 'games') {
-      <app-games></app-games>
+      <app-games (importSkills)="openImportSkills()" />
     }
     @if (tab() === 'planning-template') {
       <section class="panel planning-template">

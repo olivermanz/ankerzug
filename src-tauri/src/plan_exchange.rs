@@ -252,6 +252,31 @@ fn validate_export(format: &ExportFormat, filename: &str, bytes: &[u8]) -> Resul
     }
     Ok(())
 }
+fn save_export_file(
+    app: &tauri::AppHandle,
+    title: &str,
+    filter: &str,
+    extension: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<Option<String>> {
+    let Some(selected) = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter(filter, &[extension])
+        .set_file_name(filename)
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = selected
+        .into_path()
+        .map_err(|e| storage_error(format!("Exportziel nicht erreichbar: {e}")))?;
+    crate::pdf_export::write_export(&path, bytes)?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
 #[tauri::command]
 pub async fn export_plan_file(
     app: tauri::AppHandle,
@@ -265,32 +290,67 @@ pub async fn export_plan_file(
         return Ok(None);
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(selected) = app
-            .dialog()
-            .file()
-            .set_title(if matches!(format, ExportFormat::Games) {
-                "Trainingsspiele exportieren"
-            } else if matches!(format, ExportFormat::Templates) {
-                "Trainingseinheit-Vorlagen exportieren"
-            } else {
-                "Trainingsplan exportieren"
-            })
-            .add_filter("Trainingsplan", &[format.extension()])
-            .set_file_name(filename)
-            .blocking_save_file()
-        else {
-            return Ok(None);
+        let title = match format {
+            ExportFormat::Games => "Trainingsspiele exportieren",
+            ExportFormat::Templates => "Trainingseinheit-Vorlagen exportieren",
+            _ => "Trainingsplan exportieren",
         };
-        let path = selected
-            .into_path()
-            .map_err(|e| storage_error(format!("Exportziel nicht erreichbar: {e}")))?;
-        crate::pdf_export::write_export(&path, &bytes)?;
-        Ok(Some(path.to_string_lossy().into_owned()))
+        save_export_file(
+            &app,
+            title,
+            "Trainingsplan",
+            format.extension(),
+            &filename,
+            &bytes,
+        )
     })
     .await
-    .map_err(|e| AppError {
-        code: ErrorCode::Storage,
-        message: format!("Export fehlgeschlagen: {e}"),
+    .map_err(|e| storage_error(format!("Export fehlgeschlagen: {e}")))?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportSkill {
+    Templates,
+    Games,
+}
+
+impl ImportSkill {
+    fn archive(&self) -> (&'static str, &'static [u8]) {
+        match self {
+            Self::Templates => (
+                "ankerzug-template-import.zip",
+                include_bytes!("../../skills/ankerzug-template-import.zip"),
+            ),
+            Self::Games => (
+                "ankerzug-game-import.zip",
+                include_bytes!("../../skills/ankerzug-game-import.zip"),
+            ),
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn save_import_skill(
+    app: tauri::AppHandle,
+    skill: ImportSkill,
+) -> Result<Option<String>> {
+    let (filename, bytes) = skill.archive();
+    tauri::async_runtime::spawn_blocking(move || {
+        save_export_file(
+            &app,
+            "Chat-Skill speichern",
+            "ZIP-Archiv",
+            "zip",
+            filename,
+            bytes,
+        )
+    })
+    .await
+    .map_err(|error| {
+        storage_error(format!(
+            "Chat-Skill konnte nicht gespeichert werden: {error}"
+        ))
     })?
 }
 
@@ -299,6 +359,43 @@ mod tests {
     use super::*;
     use crate::models::SaveInput;
     use crate::storage::Store;
+    #[test]
+    fn bundled_import_skills_match_the_mcp_source_documents() {
+        for (skill, instructions, reference, contract) in [
+            (
+                ImportSkill::Templates,
+                include_str!("../../skills/ankerzug-template-import/SKILL.md"),
+                "TEMPLATE_IMPORT_FORMAT.md",
+                include_str!(
+                    "../../skills/ankerzug-template-import/references/TEMPLATE_IMPORT_FORMAT.md"
+                ),
+            ),
+            (
+                ImportSkill::Games,
+                include_str!("../../skills/ankerzug-game-import/SKILL.md"),
+                "GAME_IMPORT_FORMAT.md",
+                include_str!("../../skills/ankerzug-game-import/references/GAME_IMPORT_FORMAT.md"),
+            ),
+        ] {
+            let (filename, bytes) = skill.archive();
+            let folder = filename.strip_suffix(".zip").unwrap();
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            assert_eq!(archive.len(), 2);
+            for (relative_path, expected) in [
+                ("SKILL.md".to_string(), instructions),
+                (format!("references/{reference}"), contract),
+            ] {
+                let mut text = String::new();
+                archive
+                    .by_name(&format!("{folder}/{relative_path}"))
+                    .unwrap()
+                    .read_to_string(&mut text)
+                    .unwrap();
+                assert_eq!(text, expected);
+            }
+        }
+    }
+
     fn package() -> serde_json::Value {
         let backup: serde_json::Value =
             serde_json::from_str(include_str!("../../fixtures/workspace-v2.json")).unwrap();

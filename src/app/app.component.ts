@@ -12,10 +12,12 @@ import { McpSettingsComponent } from './mcp/mcp-settings.component';
 import { McpService } from './mcp/mcp.service';
 import { DataAccessService } from './data-access.service';
 import {
+  afterNextRender,
   Component,
   ElementRef,
   HostListener,
   inject,
+  Injector,
   OnInit,
   signal,
   ChangeDetectionStrategy,
@@ -100,12 +102,20 @@ export class AppComponent implements OnInit {
   }
   readonly gameForms = gameForms;
   readonly planner = inject(PlannerService);
+  private readonly injector = inject(Injector);
+  private readonly exportView = viewChild(ExportsComponent);
   private readonly mcp = inject(McpService);
   private readonly dataAccess = inject(DataAccessService);
   readonly settingsSection = signal<'general' | 'mesocycles' | 'training-types' | 'mcp'>('general');
   protected readonly useGoals = signal<boolean | null>(null);
   protected readonly useGoalsBusy = signal(false);
   protected readonly useGoalsError = signal('');
+
+  protected openImportSkills(): void {
+    this.tab.set('exports');
+    this.selectedSession.set(null);
+    afterNextRender(() => this.exportView()?.focusImportSkills(), { injector: this.injector });
+  }
 
   protected openSettings(): void {
     this.settingsSection.set('general');

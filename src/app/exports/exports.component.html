@@ -1,5 +1,20 @@
 <section class="panel export-controls">
   <h2>Export & Import</h2>
+  <section class="sub-panel" aria-labelledby="import-skills-heading">
+    <h3 id="import-skills-heading" #importSkillsHeading tabindex="-1">KI-Import vorbereiten</h3>
+    <p>Der Chat liest dein Word-Dokument und erstellt daraus eine Ankerzug-Importdatei.</p>
+    <div class="actions">
+      <button type="button" (click)="saveSkill('templates')" [disabled]="busy()">
+        Chat-Skill für Trainingseinheiten herunterladen (.zip)
+      </button>
+      <button type="button" (click)="saveSkill('games')" [disabled]="busy()">
+        Chat-Skill für Trainingsspiele herunterladen (.zip)
+      </button>
+    </div>
+    @if (skillMessage(); as message) {
+      <p role="status">{{ message }}</p>
+    }
+  </section>
   <p>
     Ein Makrozyklus-Paket enthält den vollständigen Plan einschließlich Individualtraining und
     benötigter Vorlagen. Ein Import erstellt eine separate Kopie. Ein vollständiges Backup bleibt

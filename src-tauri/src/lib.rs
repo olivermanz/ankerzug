@@ -265,7 +265,8 @@ pub fn run() {
             plan_exchange::validate_macrocycle_package,
             plan_exchange::read_macrocycle_package,
             plan_exchange::read_template_package,
-            plan_exchange::export_plan_file
+            plan_exchange::export_plan_file,
+            plan_exchange::save_import_skill
         ])
         .build(tauri::generate_context!())
         .expect("Ankerzug konnte nicht gestartet werden")

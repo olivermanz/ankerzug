@@ -1,6 +1,7 @@
 import {
   Component,
   inject,
+  output,
   signal,
   ChangeDetectionStrategy,
   ElementRef,
@@ -22,6 +23,7 @@ import { gameForms, GAME_RATINGS, GameImportPreview, gameErrors, newGame } from 
   styleUrl: './games.component.css',
 })
 export class GamesComponent {
+  readonly importSkills = output();
   readonly planner = inject(PlannerService);
   readonly selectionMode = signal(false);
   readonly deletionIds = signal<string[]>([]);
