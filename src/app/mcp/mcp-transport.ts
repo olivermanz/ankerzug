@@ -9,6 +9,7 @@ import {
 } from './mcp-domain-resources';
 import { importInstructions, registerImportResources } from './mcp-import-resources';
 import { registerImportTools, type McpImportRequest } from './mcp-import-tools';
+import { registerIndividualTrainingTools } from './mcp-individual-training-tools';
 import { registerPlanningTools } from './mcp-planning-tools';
 import { registerPlanningPreviewTools, type McpPreviewTools } from './mcp-preview-tools';
 import { registerSessionTools, type McpSessionTools } from './mcp-session-tools';
@@ -84,6 +85,13 @@ function createServer(request: McpRequest, readers: McpReaders, signal: AbortSig
   );
   registerImportTools(server, readers.requestImport, (run) => runMcpTool(mode, 'write', run));
   registerSessionTools(
+    server,
+    readers,
+    shareArcherNames === true,
+    (run) => runMcpTool(mode, 'write', run),
+    signal,
+  );
+  registerIndividualTrainingTools(
     server,
     readers,
     shareArcherNames === true,

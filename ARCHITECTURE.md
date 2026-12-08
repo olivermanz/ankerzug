@@ -1083,6 +1083,12 @@ mesocycle, special period and individual task intervals. A task with just one
 date matches on that date. Undated tasks come last and appear only without date
 bounds. Child records identify their owning macrocycle. Individual tasks identify
 their archer plan and use the statuses `open`, `started` and `completed`.
+`create_individual_training_plan` and `create_individual_training_task` append
+one confirmed record to a selected macrocycle or archer plan. Both require
+write access and permission to share planning text. They reuse desktop domain
+validation and the revision-checked workspace save. The responses return IDs
+and the saved revision. Tasks start open and are created independently of group
+sessions. After a lost response, read the saved plan before retrying.
 Session results include the recorded status even for cancellations and moved
 origins. The optional boolean `individuallyPlanned` filters by the stored
 content-planning flag independently of appointment status and block count.

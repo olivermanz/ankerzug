@@ -152,6 +152,12 @@ describe('MCP webview dispatcher', () => {
           annotations: { readOnlyHint: true },
           _meta: { ui: { resourceUri: 'ui://ankerzug/session-pdf.html' } },
         }),
+        ...['create_individual_training_plan', 'create_individual_training_task'].map((name) =>
+          expect.objectContaining({
+            name,
+            annotations: expect.objectContaining({ readOnlyHint: false, destructiveHint: false }),
+          }),
+        ),
         expect.objectContaining({
           name: 'list_recent_diagnostics',
           annotations: { readOnlyHint: true },
@@ -737,6 +743,115 @@ describe('MCP webview dispatcher', () => {
       expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
       expect(readRecentDiagnostics).toHaveBeenLastCalledWith(1);
     }
+  });
+
+  it('creates a confirmed individual plan and appends a confirmed task to that plan only', async () => {
+    let snapshot = await readFixture();
+    const [cycle] = snapshot.workspace.cycles;
+    const readSnapshot = vi.fn(async () => structuredClone(snapshot));
+    const savePlanningCandidate = vi.fn<McpReaders['savePlanningCandidate']>(
+      async ({ cycle: candidate, create }, expectedRevision, signal, authorize) => {
+        authorize();
+        expect(signal.aborted).toBe(false);
+        expect(create).toBe(false);
+        expect(expectedRevision).toBe(snapshot.revision);
+        snapshot = {
+          revision: expectedRevision + 1,
+          workspace: {
+            ...snapshot.workspace,
+            cycles: snapshot.workspace.cycles.map((stored) =>
+              stored.id === candidate.id ? candidate : stored,
+            ),
+          },
+        };
+        return snapshot.revision;
+      },
+    );
+    const call = async (
+      name: string,
+      args: object,
+      mode: McpAccessMode = 'readWrite',
+      share = true,
+    ) =>
+      message(
+        await rpc(
+          'tools/call',
+          { name, arguments: args },
+          mode,
+          1,
+          { readSnapshot, savePlanningCandidate },
+          share,
+        ),
+      ).result;
+    const profileTool = 'create_individual_training_plan';
+    const taskTool = 'create_individual_training_task';
+    const profile = {
+      macrocycleId: cycle.id,
+      name: ' Klaus ',
+      bowClass: 'Blankbogen',
+      ageClass: 'schuetze',
+    };
+    expect((await call(profileTool, profile)).isError).toBe(true);
+    const confirmedProfile = { ...profile, confirmed: true };
+    expect((await call(profileTool, confirmedProfile, 'read')).isError).toBe(true);
+    expect((await call(profileTool, confirmedProfile, 'readWrite', false)).isError).toBe(true);
+    expect(readSnapshot).not.toHaveBeenCalled();
+    expect(savePlanningCandidate).not.toHaveBeenCalled();
+
+    const { archerPlanId, revision } = (await call(profileTool, confirmedProfile))
+      .structuredContent;
+    expect(archerPlanId).toEqual(expect.any(String));
+    expect(revision).toBe(2);
+    expect((await call(profileTool, confirmedProfile)).isError).toBe(true);
+
+    const task = {
+      macrocycleId: cycle.id,
+      archerPlanId,
+      confirmed: true,
+      title: 'Bogengriff und Druckpunkt',
+      sessionType: 'ET',
+      description: 'Bogenhand vor jedem Pfeil neu ansetzen.',
+      startDate: '2026-12-11',
+      endDate: '2026-12-11',
+      plannedArrowCount: 18,
+    };
+    expect((await call(taskTool, { ...task, archerPlanId: 'missing' })).isError).toBe(true);
+    expect((await call(taskTool, { ...task, endDate: '2026-12-10' })).isError).toBe(true);
+    expect((await call(taskTool, { ...task, plannedArrowCount: 5001 })).isError).toBe(true);
+    const created = (await call(taskTool, task)).structuredContent;
+    expect(created).toMatchObject({
+      archerPlanId,
+      taskId: expect.any(String),
+      revision: 3,
+      status: 'open',
+    });
+    expect(savePlanningCandidate).toHaveBeenCalledTimes(2);
+    expect(snapshot.workspace.cycles[0].sessions).toEqual(cycle.sessions);
+    const plans = await call('list_individual_training_plans', { macrocycleId: cycle.id });
+    expect(plans.structuredContent.items).toContainEqual(
+      expect.objectContaining({
+        archerPlanId,
+        name: 'Klaus',
+        bowClass: 'Blankbogen',
+        taskCount: 1,
+      }),
+    );
+    const tasks = await call('list_individual_training_tasks', {
+      macrocycleId: cycle.id,
+      archerPlanId,
+    });
+    expect(tasks.structuredContent.items).toEqual([
+      expect.objectContaining({
+        id: created.taskId,
+        status: 'open',
+        title: task.title,
+        description: task.description,
+        sessionType: 'ET',
+        plannedArrowCount: 18,
+        startDate: task.startDate,
+        endDate: task.endDate,
+      }),
+    ]);
   });
 
   it.each(['read', 'readWrite'] as const)(
