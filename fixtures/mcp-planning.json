@@ -1,0 +1,48 @@
+{
+  "newCycle": {
+    "name": "Hallenmakrozyklus U18 Recurve",
+    "startDate": "2027-01-04",
+    "endDate": "2027-03-03",
+    "mainCompetition": { "ref": "main" },
+    "competitions": [
+      { "ref": "first", "name": "Hallenpokal", "date": "2027-02-07", "priority": "B" },
+      { "ref": "main", "name": "Hallenmeisterschaft", "date": "2027-02-28", "priority": "A" }
+    ],
+    "slots": [
+      {
+        "ref": "tuesday",
+        "name": "Dienstagstraining",
+        "weekday": 2,
+        "startTime": "18:00",
+        "defaultDuration": 90
+      },
+      {
+        "ref": "thursday",
+        "name": "Donnerstagstraining",
+        "weekday": 4,
+        "startTime": "18:00",
+        "defaultDuration": 90
+      }
+    ],
+    "specialPeriods": [
+      {
+        "ref": "holiday",
+        "name": "Schulferien",
+        "startDate": "2027-02-08",
+        "endDate": "2027-02-14",
+        "type": "school",
+        "trainingPolicy": "reduced",
+        "durationPercent": 70,
+        "retainedSlots": [{ "ref": "tuesday" }]
+      },
+      {
+        "ref": "recovery",
+        "name": "Erholung",
+        "startDate": "2027-03-01",
+        "endDate": "2027-03-03",
+        "type": "unavailable",
+        "trainingPolicy": "suspended"
+      }
+    ]
+  }
+}
