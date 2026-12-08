@@ -145,6 +145,20 @@ describe('safe regeneration', () => {
     expect(validateCycle(result)).toEqual([]);
   });
 
+  it('protects a compatibility suggestion decision even when generated fields match', () => {
+    const cycle = planned();
+    const session = cycle.sessions[0];
+    session.suggestionDecision = { context: 'legacy-profile-decision', state: 'dismissed' };
+    cycle.slots[0].validFrom = cycle.sessions[1].date;
+    const preview = regenerationPreview(cycle);
+    const row = preview.rows.find(({ key }) => key === session.occurrenceKey)!;
+    expect(row).toMatchObject({ kind: 'conflict', choice: 'unresolved', canApply: false });
+    row.choice = 'keep';
+    expect(applyRegeneration(cycle, preview).sessions.find(({ id }) => id === session.id)).toEqual(
+      session,
+    );
+  });
+
   it('reconciles weekday, validity, and cycle boundaries and can restore source-removed dates', () => {
     const cycle = planned();
     cycle.slots[0].weekday = 4;

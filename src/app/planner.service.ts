@@ -124,6 +124,8 @@ export class PlannerService {
     'loading',
   );
   readonly error = signal('');
+  private readonly acceptedPlanningCycle = signal<{ macrocycleId: string } | null>(null);
+  readonly planningAccepted = this.acceptedPlanningCycle.asReadonly();
   revision = 0;
   private changeVersion = 0;
   private savedVersion = 0;
@@ -444,6 +446,7 @@ export class PlannerService {
       if (proposal.create) live.cycles.push(accepted);
       // Refresh signal consumers without orphaning an open cycle or session editor.
       this.workspace.set({ ...live });
+      this.acceptedPlanningCycle.set({ macrocycleId: accepted.id });
       return revision;
     } catch (error) {
       if ((error as AppError)?.code === 'conflict')

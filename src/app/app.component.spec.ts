@@ -7,6 +7,7 @@ import compatibilityBackup from '../../fixtures/workspace-v2.json';
 import { PlannerService } from './planner.service';
 import { localDate, newContent, newCycle, newTemplate } from './planning';
 import { newGame } from './games/games';
+import { applyRegeneration, regenerationPreview } from './regeneration';
 
 describe('MVP UI acceptance', () => {
   let fixture: ComponentFixture<AppComponent>;
@@ -1223,6 +1224,49 @@ describe('MVP UI acceptance', () => {
     await click('PDF A4 Portrait');
     expect(fixture.nativeElement.textContent).toContain('Kein Schreibzugriff');
     expect(fixture.componentInstance.exportingPdf()).toBe(false);
+  });
+  it('refreshes open date previews and session selection after externally accepted planning', async () => {
+    const app = fixture.componentInstance;
+    const planner = app.planner;
+    const cycle = newCycle();
+    cycle.name = 'MCP-Saison';
+    cycle.competitions[0].name = 'Hauptwettkampf';
+    planner.createCycle(cycle);
+    planner.addSlot(cycle);
+    await planner.settled();
+    app.open(cycle);
+    app.tab.set('slots');
+    app.showPreview();
+    await render();
+    expect(app.preview()![0].startTime).toBe('18:00');
+    const firstCandidate = structuredClone(cycle);
+    firstCandidate.slots[0].startTime = '19:00';
+    const applyExternal = (cycle: typeof firstCandidate) =>
+      planner.savePlanningCandidate(
+        { cycle, create: false },
+        planner.revision,
+        new AbortController().signal,
+        () => undefined,
+      );
+    await applyExternal(firstCandidate);
+    await render();
+    expect(app.preview()).toBeNull();
+    app.showPreview();
+    expect(app.preview()![0].startTime).toBe('19:00');
+    app.generate();
+    await planner.settled();
+    const [removed, retained] = cycle.sessions;
+    app.openSessionEditor(removed);
+    app.selectedSessions.add(removed.id);
+    app.selectedSessions.add(retained.id);
+    await render();
+    const working = structuredClone(cycle);
+    working.slots[0].validFrom = retained.date;
+    await applyExternal(applyRegeneration(working, regenerationPreview(working)));
+    await render();
+    expect(cycle.sessions[0]).toBe(retained);
+    expect(app.selectedSession()).toBeNull();
+    expect([...app.selectedSessions]).toEqual([retained.id]);
   });
   it('hides goals in both editors and exports while preserving them when applying a template', async () => {
     const app = fixture.componentInstance;
