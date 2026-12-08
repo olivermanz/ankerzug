@@ -6,6 +6,7 @@ import {
   domainInstructions,
   registerDomainResources,
 } from './mcp-domain-resources';
+import { importInstructions, registerImportResources } from './mcp-import-resources';
 import { registerPlanningTools } from './mcp-planning-tools';
 
 export type McpAccessMode = 'read' | 'readWrite';
@@ -47,9 +48,10 @@ function createServer(request: McpRequest, readers: McpReaders): McpServer {
   const { mode, shareArcherNames } = request;
   const server = new McpServer(
     { name: 'ankerzug-mcp-poc', version: '1.0.0' },
-    { instructions: domainInstructions },
+    { instructions: [domainInstructions, importInstructions].join('\n') },
   );
   registerDomainResources(server);
+  registerImportResources(server);
   server.registerTool(
     'get_version',
     {
