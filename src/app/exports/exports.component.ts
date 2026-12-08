@@ -1,4 +1,14 @@
-import { Component, inject, input, output, signal, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+  ChangeDetectionStrategy,
+} from '@angular/core';
+import { DataAccessService, type ImportSkill } from '../data-access.service';
 import { MacroCycle } from '../models';
 import { PlannerService } from '../planner.service';
 import { ImportPreview, TemplateImportPreview } from './exchange';
@@ -12,6 +22,10 @@ import { PlanSection, planSections } from './readable';
   styleUrl: './exports.component.css',
 })
 export class ExportsComponent {
+  private readonly access = inject(DataAccessService);
+  private readonly importSkillsHeading =
+    viewChild.required<ElementRef<HTMLHeadingElement>>('importSkillsHeading');
+  protected readonly skillMessage = signal('');
   readonly planner = inject(PlannerService);
   readonly cycle = input<MacroCycle | null>(null);
   readonly imported = output<MacroCycle>();
@@ -30,18 +44,29 @@ export class ExportsComponent {
   collisionCount(preview: TemplateImportPreview): number {
     return preview.mappings.filter((x) => x.collision).length;
   }
-  private async run(action: () => Promise<void>): Promise<void> {
+  private async run(action: () => Promise<void>, message = this.message): Promise<void> {
     if (this.busy()) return;
     this.busy.set(true);
-    this.message.set('');
+    message.set('');
     try {
       await action();
     } catch (e) {
-      this.message.set((e as Error).message || 'Datenaustausch fehlgeschlagen.');
+      message.set((e as Error).message || 'Datenaustausch fehlgeschlagen.');
     } finally {
       this.busy.set(false);
     }
   }
+  focusImportSkills(): void {
+    this.importSkillsHeading().nativeElement.focus();
+  }
+
+  protected async saveSkill(skill: ImportSkill): Promise<void> {
+    await this.run(async () => {
+      const path = await this.access.saveImportSkill(skill);
+      this.skillMessage.set(path ? 'Chat-Skill gespeichert: ' + path : 'Speichern abgebrochen.');
+    }, this.skillMessage);
+  }
+
   async export(format: 'package' | 'markdown' | 'csv' | 'ics' | 'pdf'): Promise<void> {
     const cycle = this.cycle();
     if (!cycle) return;

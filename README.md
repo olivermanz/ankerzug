@@ -121,6 +121,10 @@ Backups.
 
 ## Weitere Informationen
 
+Unter **Export & Import → KI-Import vorbereiten** kannst du die Chat-Skills für
+Trainingseinheiten und Trainingsspiele als ZIP speichern. Der Chat erstellt
+damit aus Word-, PDF- oder Textbeschreibungen Ankerzug-Importdateien.
+
 - [Vorlagen aus Word-, PDF- oder Textbeschreibungen aufbereiten](TEMPLATE_IMPORT_FORMAT.md)
 - [Anleitung für Entwicklung, Builds und Tests](README_DEV.md) (Englisch)
 - [Fehler melden](https://github.com/olivermanz/ankerzug/issues): Beschreibe die Schritte

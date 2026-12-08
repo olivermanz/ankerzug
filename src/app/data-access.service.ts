@@ -5,6 +5,8 @@ import { inject, Injectable, InjectionToken } from '@angular/core';
 import { invoke } from '@tauri-apps/api/core';
 import { AppError, BackupSelection, SaveInput, Snapshot } from './models';
 
+export type ImportSkill = 'templates' | 'games';
+
 export type TauriInvoker = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 export const TAURI_INVOKER = new InjectionToken<TauriInvoker>('Tauri IPC invoker', {
@@ -78,6 +80,9 @@ export class DataAccessService {
   }
   validateMacroCyclePackage(contents: string): Promise<MacroCyclePackage> {
     return this.call('validate_macrocycle_package', { contents });
+  }
+  saveImportSkill(skill: ImportSkill): Promise<string | null> {
+    return this.call('save_import_skill', { skill });
   }
   exportPlanFile(
     format: 'games' | 'templates' | 'package' | 'markdown' | 'csv' | 'ics' | 'pdf',

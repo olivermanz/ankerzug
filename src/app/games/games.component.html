@@ -16,6 +16,9 @@
           ＋ Neues Spiel
         </button>
         <button (click)="openImport()" [disabled]="busy()">Spiele importieren</button>
+        <button type="button" class="text-button" (click)="importSkills.emit()" [disabled]="busy()">
+          KI-Import vorbereiten
+        </button>
         <button (click)="export(allIds())" [disabled]="busy() || !allIds().length">
           Alle Spiele exportieren
         </button>

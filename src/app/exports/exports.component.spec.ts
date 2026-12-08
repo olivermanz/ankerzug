@@ -14,6 +14,7 @@ describe('export/import rendered acceptance', () => {
     readTemplatePackage: ReturnType<typeof vi.fn>;
     readMacroCyclePackage: ReturnType<typeof vi.fn>;
     exportPlanFile: ReturnType<typeof vi.fn>;
+    saveImportSkill: ReturnType<typeof vi.fn>;
   };
   async function render() {
     fixture.changeDetectorRef.markForCheck();
@@ -48,6 +49,7 @@ describe('export/import rendered acceptance', () => {
         ),
       readTemplatePackage: vi.fn().mockResolvedValue(templatePackage(stored.workspace.templates)),
       exportPlanFile: vi.fn().mockResolvedValue('Saved plan'),
+      saveImportSkill: vi.fn(),
     };
     TestBed.configureTestingModule({
       imports: [ExportsComponent],
@@ -63,6 +65,27 @@ describe('export/import rendered acceptance', () => {
     vi.restoreAllMocks();
     TestBed.resetTestingModule();
   });
+  it('downloads either skill without a macrocycle and reports native cancellation or errors', async () => {
+    fixture.componentRef.setInput('cycle', null);
+    const templates = 'Chat-Skill für Trainingseinheiten herunterladen (.zip)';
+    const games = 'Chat-Skill für Trainingsspiele herunterladen (.zip)';
+    access.saveImportSkill.mockResolvedValueOnce('/chosen/templates.zip');
+    await click(templates);
+    expect(access.saveImportSkill).toHaveBeenLastCalledWith('templates');
+    expect(fixture.nativeElement.textContent).toContain('/chosen/templates.zip');
+    access.saveImportSkill.mockResolvedValueOnce(null);
+    await click(games);
+    expect(access.saveImportSkill).toHaveBeenLastCalledWith('games');
+    expect(fixture.nativeElement.textContent).toContain('Speichern abgebrochen.');
+    access.saveImportSkill.mockRejectedValueOnce({
+      code: 'storage',
+      message: 'Datei nicht speicherbar.',
+    });
+    await click(games);
+    expect(fixture.nativeElement.textContent).toContain('Datei nicht speicherbar.');
+    expect(access.save).not.toHaveBeenCalled();
+  });
+
   it('previews collisions, cancels without writing and imports a separate durable copy', async () => {
     const original = structuredClone(stored.workspace.cycles[0]);
     await click('Makrozyklus-Paket importieren');
