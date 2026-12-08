@@ -115,6 +115,13 @@ describe('training game UI and persistence orchestration', () => {
     Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
     vi.clearAllMocks();
   });
+  it('opens and focuses the central skill downloads from the games library', async () => {
+    await click('KI-Import vorbereiten');
+    const heading = fixture.nativeElement.querySelector('#import-skills-heading');
+    expect(heading?.textContent).toContain('KI-Import vorbereiten');
+    expect(document.activeElement).toBe(heading);
+  });
+
   it('shares the game preview for MCP requests and saves only after local confirmation', async () => {
     const request = { kind: 'games', filename: 'spiele.spiele.json' } as const;
     pendingImport.set(request);

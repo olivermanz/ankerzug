@@ -908,7 +908,10 @@ The import resources under `ankerzug://import/trainingseinheit/` and
 (`skill`) and portable exchange references (`format`). Two selectable MCP prompts
 include the corresponding resources. The chat converts the supplied source
 document to an Ankerzug JSON package. Angular bundles the same source Markdown
-used to build the standalone skill ZIPs.
+used to build the standalone skill ZIPs. The desktop application embeds both
+ZIPs in the native executable and saves the selected archive through a native
+dialog in **Export & Import → KI-Import vorbereiten**. The download works
+offline and has no dependency on the workspace or MCP.
 
 The `import_training_session` tool accepts the filename of a single-template
 `.vorlagen.json` package and the target macrocycle and session IDs. It queues a
