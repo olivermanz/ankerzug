@@ -226,17 +226,22 @@ export function phaseProposal(cycle: MacroCycle): MesoCycle[] {
     if (!peakPhase) throw new Error('Planungskonfiguration benötigt eine Höhepunktphase.');
     let phases = continuation
       ? proposal.filter((p) => p.role === 'work' || p === peakPhase)
-      : proposal.filter((p) => p.role !== 'transition');
+      : proposal.filter((p) => p === peakPhase || p.role !== 'transition');
     if (days < config.shortCycleDays && !continuation)
       phases = phases.filter(
         (p) =>
+          p === peakPhase ||
           p.role !== 'preparation' ||
           p.proposalOrder >
             Math.min(
               ...proposal.filter((x) => x.role === 'preparation').map((x) => x.proposalOrder),
             ),
       );
-    while (phases.length > days) phases.shift();
+    while (phases.length > days)
+      phases.splice(
+        phases.findIndex((p) => p !== peakPhase),
+        1,
+      );
     const omitted = proposal
       .filter((p) => !phases.includes(p) && p.role !== 'transition')
       .map((p) => p.code);
@@ -249,17 +254,22 @@ export function phaseProposal(cycle: MacroCycle): MesoCycle[] {
     );
     const preparation = phases.filter((p) => p !== peakPhase);
     const available = days - peakDays;
-    const totalWeight = preparation.reduce((n, p) => n + p.proposalWeight, 0);
-    const raw = preparation.map(
-      (p) => ((available - preparation.length) * p.proposalWeight) / totalWeight,
-    );
-    const lengths = raw.map((n) => Math.floor(n) + 1);
-    let extra = available - lengths.reduce((a, b) => a + b, 0);
-    const order = raw
-      .map((n, i) => ({ i, fraction: n - Math.floor(n) }))
-      .sort((a, b) => b.fraction - a.fraction || a.i - b.i);
-    for (let i = 0; extra > 0; i++, extra--) lengths[order[i % order.length].i]++;
-    preparation.forEach((phase, i) => append(phase, lengths[i], null, reason));
+    if (preparation.length) {
+      const totalWeight = preparation.reduce((n, p) => n + p.proposalWeight, 0);
+      const raw = preparation.map(
+        (p) => ((available - preparation.length) * p.proposalWeight) / totalWeight,
+      );
+      const lengths = raw.map((n) => Math.floor(n) + 1);
+      let extra = available - lengths.reduce((a, b) => a + b, 0);
+      const order = raw
+        .map((n, i) => ({ i, fraction: n - Math.floor(n) }))
+        .sort((a, b) => b.fraction - a.fraction || a.i - b.i);
+      for (let i = 0; extra > 0; i++, extra--) lengths[order[i % order.length].i]++;
+      preparation.forEach((phase, i) => append(phase, lengths[i], null, reason));
+    } else {
+      // When no configured phase can fill the earlier dates, leave them open.
+      cursor += available;
+    }
     append(peakPhase, peakDays, peak.id, reason);
   }
   const transition = config.phases?.find((p) => p.role === 'transition');
