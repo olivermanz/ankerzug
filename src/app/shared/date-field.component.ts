@@ -144,6 +144,12 @@ export class DateFieldComponent implements ControlValueAccessor, Validator {
       }),
     );
   }
+  focusMonthButton(event: MouseEvent): void {
+    if (event.button !== 0) return;
+    // macOS WebKit can blur the focused day before the month button receives its click.
+    event.preventDefault();
+    (event.currentTarget as HTMLButtonElement).focus();
+  }
   moveMonth(direction: number, focus = false): void {
     const date = this.shiftMonth(this.focused(), direction);
     if (!date) return;
