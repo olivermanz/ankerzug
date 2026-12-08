@@ -268,3 +268,24 @@ pub(crate) async fn mcp_read_session_import(
     .await
     .map_err(|_| "Das Vorlagen-Paket konnte nicht gelesen werden.".to_owned())?
 }
+
+#[tauri::command]
+pub(crate) async fn mcp_read_game_import(
+    webview: Webview,
+    state: State<'_, Mcp>,
+    filename: String,
+) -> Result<crate::games::GamePackage, String> {
+    require_main(&webview)?;
+    let directory = state.prepare_import_directory()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let contents = imports::read(
+            &directory,
+            &filename,
+            ".spiele.json",
+            crate::games::PACKAGE_LIMIT,
+        )?;
+        crate::games::parse_package(&contents).map_err(|error| error.message)
+    })
+    .await
+    .map_err(|_| "Das Spiele-Paket konnte nicht gelesen werden.".to_owned())?
+}

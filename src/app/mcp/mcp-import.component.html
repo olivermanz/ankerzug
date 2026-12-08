@@ -1,9 +1,15 @@
 @if (pending(); as request) {
   <section class="panel" aria-label="MCP-Import">
-    <h2>MCP-Import für eine Trainingseinheit</h2>
+    <h2>
+      {{
+        request.kind === 'session'
+          ? 'MCP-Import für eine Trainingseinheit'
+          : 'MCP-Import für Trainingsspiele'
+      }}
+    </h2>
     <p>{{ request.filename }}</p>
     @if (preview(); as draft) {
-      @if (draft.request === request) {
+      @if (draft.request === request && draft.kind === 'session') {
         <p>
           <strong>{{ draft.session.target.name }}</strong> · {{ draft.session.target.date }} ·
           {{ draft.session.target.startTime }} · {{ draft.session.cycleName }}
@@ -25,17 +31,29 @@
           <p>{{ count }} verknüpfte Trainingsspiele werden als Kopien hinzugefügt.</p>
         }
         <div class="actions">
-          <button type="button" class="primary" (click)="accept('append')" [disabled]="busy()">
+          <button
+            type="button"
+            class="primary"
+            (click)="acceptSession('append')"
+            [disabled]="busy()"
+          >
             Inhalte anhängen
           </button>
           <button
             type="button"
-            (click)="accept('replace')"
+            (click)="acceptSession('replace')"
             [disabled]="busy() || !canReplace(draft.session)"
           >
             Inhalte ersetzen
           </button>
         </div>
+      } @else if (draft.request === request && draft.kind === 'games') {
+        <app-game-import-preview
+          [preview]="draft.games"
+          [busy]="busy()"
+          (accepted)="acceptGames()"
+          (cancelled)="cancel()"
+        />
       }
     }
     <div class="actions">
@@ -49,7 +67,9 @@
           Paket prüfen
         </button>
       }
-      <button type="button" (click)="cancel()" [disabled]="busy()">Import abbrechen</button>
+      @if (preview()?.kind !== 'games') {
+        <button type="button" (click)="cancel()" [disabled]="busy()">Import abbrechen</button>
+      }
     </div>
   </section>
 }

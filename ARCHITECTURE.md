@@ -928,6 +928,12 @@ new identifiers as part of the same workspace save. A changed workspace
 invalidates a prepared preview. Requests are held in memory and can be
 cancelled without altering the plan. Authentication off gives MCP read access.
 
+The `import_training_games` tool uses the same queue and import directory. It
+accepts a `.spiele.json` basename and uses the existing native game package
+parser, Angular PDF validation and game import preview. Confirming creates
+independent copies and saves them with their attachments. Cancelling leaves
+the workspace untouched. Only one MCP import request can await review.
+
 The planning tools query a fresh persisted business snapshot through the
 existing typed Angular data-access service. Each call filters and projects the
 snapshot in Angular. Both access modes can call these tools without changing

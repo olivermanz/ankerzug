@@ -84,26 +84,12 @@
       </div>
     </dialog>
     @if (preview(); as p) {
-      <section class="panel" aria-label="Spielimport-Vorschau">
-        <h2>Spielimport prüfen</h2>
-        <p>{{ p.games.length }} Spiele werden als unabhängige Kopien ergänzt.</p>
-        @for (game of p.games; track game.id; let i = $index) {
-          <p>
-            <strong>{{ game.name }}</strong> · {{ gameForms(game) }} ·
-            {{ game.attachments.length }} PDF-Anhänge
-            @if (p.collisions[i].sameName) {
-              <span> · Name bereits vorhanden</span>
-            }
-            @if (p.collisions[i].sameId) {
-              <span> · Kennung bereits vorhanden, neue Kennungen werden vergeben</span>
-            }
-          </p>
-        }
-        <button class="primary" (click)="acceptImport(p)" [disabled]="busy()">
-          Spiele importieren bestätigen
-        </button>
-        <button (click)="preview.set(null)" [disabled]="busy()">Import abbrechen</button>
-      </section>
+      <app-game-import-preview
+        [preview]="p"
+        [busy]="busy()"
+        (accepted)="acceptImport(p)"
+        (cancelled)="preview.set(null)"
+      />
     }
   </div>
   @if (selected(); as game) {

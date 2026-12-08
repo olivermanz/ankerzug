@@ -34,6 +34,9 @@ export class DataAccessService {
     return this.call('acknowledge_welcome_modal', { version });
   }
 
+  readMcpGamePackage(filename: string): Promise<GamePackage> {
+    return this.call('mcp_read_game_import', { filename });
+  }
   readGamePackage(): Promise<GamePackage | null> {
     return this.call('read_game_package');
   }
