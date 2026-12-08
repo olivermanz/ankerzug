@@ -97,7 +97,9 @@ describe('MCP webview dispatcher', () => {
         ['belastungsplanung', 'Belastungsplanung', '## Geplante Pfeilzahlen'],
       ];
       const { resources } = message(await rpc('resources/list', {}, mode)).result;
-      expect(resources).toEqual(
+      expect(
+        resources.filter(({ uri }: { uri: string }) => uri.startsWith('ankerzug://domain/')),
+      ).toEqual(
         documents.map(([name, title]) =>
           expect.objectContaining({
             name,
@@ -117,6 +119,26 @@ describe('MCP webview dispatcher', () => {
       }
     },
   );
+
+  it.each([
+    ['trainingseinheit', 'ankerzug-templates'],
+    ['trainingsspiele', 'ankerzug-games'],
+  ])('publishes the installed conversion instructions for %s', async (name, kind) => {
+    const { prompts } = message(await rpc('prompts/list', {})).result;
+    expect(prompts).toContainEqual(expect.objectContaining({ name }));
+    const { resources } = message(await rpc('resources/list', {})).result;
+    const { messages } = message(await rpc('prompts/get', { name })).result;
+    for (const document of ['skill', 'format']) {
+      const uri = `ankerzug://import/${name}/${document}`;
+      expect(resources).toContainEqual(expect.objectContaining({ uri }));
+      const { contents } = message(await rpc('resources/read', { uri })).result;
+      expect(contents[0].text).toContain(kind);
+      expect(messages).toContainEqual({
+        role: 'user',
+        content: { type: 'resource', resource: contents[0] },
+      });
+    }
+  });
 
   it('rejects unregistered resource URIs', async () => {
     const reply = message(await rpc('resources/read', { uri: 'ankerzug://domain/unknown' }));

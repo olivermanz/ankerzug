@@ -903,6 +903,13 @@ bundled text at build time, with no workspace or filesystem lookup when a client
 reads a resource. Tool discovery also advertises the training-planning URI in the
 version tool description.
 
+The import resources under `ankerzug://import/trainingseinheit/` and
+`ankerzug://import/trainingsspiele/` expose the existing skill instructions
+(`skill`) and portable exchange references (`format`). Two selectable MCP prompts
+include the corresponding resources. The chat converts the supplied source
+document to an Ankerzug JSON package. Angular bundles the same source Markdown
+used to build the standalone skill ZIPs.
+
 The planning tools query a fresh persisted business snapshot through the
 existing typed Angular data-access service. Each call filters and projects the
 snapshot in Angular. Both access modes can call these tools without changing
