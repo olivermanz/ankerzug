@@ -2,6 +2,7 @@ import { validateContentAttachment } from './attachments/content-attachment';
 import { BackupCounts, Game, GameAttachment, Snapshot } from './models';
 import {
   GameImportPreview,
+  GamePackage,
   newGame,
   gamePackage,
   gameImportPreview,
@@ -837,7 +838,13 @@ export class PlannerService {
   async previewGameImport(): Promise<GameImportPreview | null> {
     await this.settled();
     const packet = await this.access.readGamePackage();
-    if (!packet) return null;
+    return packet ? this.prepareGameImport(packet) : null;
+  }
+  async previewMcpGameImport(filename: string): Promise<GameImportPreview> {
+    await this.settled();
+    return this.prepareGameImport(await this.access.readMcpGamePackage(filename));
+  }
+  private async prepareGameImport(packet: GamePackage): Promise<GameImportPreview> {
     await this.pdfValidator.validate(packet.games);
     return gameImportPreview(this.workspace(), packet);
   }

@@ -91,6 +91,10 @@ describe('MCP webview dispatcher', () => {
           name: 'import_training_session',
           annotations: expect.objectContaining({ readOnlyHint: false }),
         }),
+        expect.objectContaining({
+          name: 'import_training_games',
+          annotations: expect.objectContaining({ readOnlyHint: false }),
+        }),
       ]);
       expect(readSnapshot).not.toHaveBeenCalled();
     }
@@ -166,6 +170,25 @@ describe('MCP webview dispatcher', () => {
     expect(requestImport).not.toHaveBeenCalled();
     expect(message(await call('readWrite')).result.content[0].text).toContain('Review');
     expect(requestImport).toHaveBeenCalledExactlyOnceWith({ kind: 'session', ...args });
+  });
+
+  it('queues a games package only with write access and a scoped filename', async () => {
+    const requestImport = vi.fn();
+    const call = (mode: McpAccessMode, filename: string) =>
+      rpc('tools/call', { name: 'import_training_games', arguments: { filename } }, mode, 1, {
+        requestImport,
+      });
+    expect(message(await call('read', 'games.spiele.json')).result.isError).toBe(true);
+    expect(message(await call('readWrite', 'folder/games.spiele.json')).result.isError).toBe(true);
+    expect(message(await call('readWrite', 'plan.vorlagen.json')).result.isError).toBe(true);
+    expect(requestImport).not.toHaveBeenCalled();
+    expect(message(await call('readWrite', 'games.spiele.json')).result.content[0].text).toContain(
+      'Review',
+    );
+    expect(requestImport).toHaveBeenCalledExactlyOnceWith({
+      kind: 'games',
+      filename: 'games.spiele.json',
+    });
   });
 
   it('rejects unregistered resource URIs', async () => {

@@ -557,6 +557,14 @@ library are unchanged. Restart after autosave and verify the imported block is
 present. Try a different package type, a filename with a path component and a
 stale preview. Each must fail without changing the plan.
 
+Copy `fixtures/games-package-v1.json` into that directory as
+`games.spiele.json` and call `import_training_games` with that basename. Verify
+that the request is rejected in read-only mode and while another import awaits
+review. In authenticated read-write mode, open the preview and cancel.
+Submit again, approve the game, and restart after autosave. Verify a single new
+game with a new identifier and its PDF attachment. Check that the input file
+still exists.
+
 With the same authenticated client in each access mode, list the resources
 and read `ankerzug://domain/trainingsplanung`,
 `ankerzug://domain/trainingseinheiten` and `ankerzug://domain/belastungsplanung`.

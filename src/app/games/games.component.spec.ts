@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { GamesComponent } from './games.component';
 import { GamePdfValidationService } from './attachment-validation';
@@ -5,6 +6,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent } from '../app.component';
 import { DataAccessService } from '../data-access.service';
+import { McpService } from '../mcp/mcp.service';
+import type { McpImportRequest } from '../mcp/mcp-import-tools';
 import { PlannerService } from '../planner.service';
 import { SaveInput, Snapshot } from '../models';
 import gameFixture from '../../../fixtures/games-package-v1.json';
@@ -13,6 +16,7 @@ describe('training game UI and persistence orchestration', () => {
   let fixture: ComponentFixture<AppComponent>,
     stored: Snapshot,
     access: Record<string, ReturnType<typeof vi.fn>>;
+  const pendingImport = signal<McpImportRequest | null>(null);
   const render = async () => {
     fixture.detectChanges();
     await fixture.whenStable();
@@ -62,6 +66,7 @@ describe('training game UI and persistence orchestration', () => {
         }
       },
     });
+    pendingImport.set(null);
     stored = { revision: 1, workspace: { cycles: [], templates: [] } };
     access = {
       loadWelcomeModalVersion: vi.fn().mockResolvedValue(1),
@@ -74,6 +79,7 @@ describe('training game UI and persistence orchestration', () => {
         return structuredClone(stored);
       }),
       pickGamePdfs: vi.fn().mockResolvedValue([gameFixture.games[0].attachments[0]]),
+      readMcpGamePackage: vi.fn().mockResolvedValue(structuredClone(gameFixture)),
       readGamePackage: vi.fn().mockResolvedValue(structuredClone(gameFixture)),
       readGameAttachments: vi
         .fn()
@@ -88,6 +94,14 @@ describe('training game UI and persistence orchestration', () => {
       providers: [
         { provide: DataAccessService, useValue: access },
         { provide: GamePdfValidationService, useValue: mock },
+        {
+          provide: McpService,
+          useValue: {
+            attach: vi.fn(),
+            pendingImport,
+            dismissImport: () => pendingImport.set(null),
+          },
+        },
       ],
     });
     fixture = TestBed.createComponent(AppComponent);
@@ -101,6 +115,29 @@ describe('training game UI and persistence orchestration', () => {
     Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
     vi.clearAllMocks();
   });
+  it('shares the game preview for MCP requests and saves only after local confirmation', async () => {
+    const request = { kind: 'games', filename: 'spiele.spiele.json' } as const;
+    pendingImport.set(request);
+    await render();
+    expect(access['readMcpGamePackage']).not.toHaveBeenCalled();
+    await click('Paket prüfen');
+    expect(access['readMcpGamePackage']).toHaveBeenCalledWith(request.filename);
+    expect(access['save']).not.toHaveBeenCalled();
+    await click('Import abbrechen');
+    expect(pendingImport()).toBeNull();
+    expect(access['save']).not.toHaveBeenCalled();
+
+    pendingImport.set({ ...request });
+    await click('Paket prüfen');
+    await click('Spiele importieren bestätigen');
+    expect(pendingImport()).toBeNull();
+    expect(stored.workspace.games?.[0].name).toBe(gameFixture.games[0].name);
+    expect(stored.workspace.games?.[0].id).not.toBe(gameFixture.games[0].id);
+    expect(access['save'].mock.calls[0][0].attachments[0].bytes).toEqual(
+      gameFixture.games[0].attachments[0].bytes,
+    );
+  });
+
   const selectionBoxes = () =>
     Array.from(
       fixture.nativeElement.querySelectorAll(

@@ -7,7 +7,8 @@ export interface SessionImportRequest {
   sessionId: string;
 }
 
-export type McpImportRequest = { kind: 'session' } & SessionImportRequest;
+export type McpImportRequest =
+  ({ kind: 'session' } & SessionImportRequest) | { kind: 'games'; filename: string };
 
 const filename = z
   .string()
@@ -19,6 +20,18 @@ export function registerImportTools(
   requestImport: (request: McpImportRequest) => void,
   write: (run: () => Promise<CallToolResult>) => Promise<CallToolResult>,
 ): void {
+  const queue = (request: McpImportRequest) =>
+    write(async () => {
+      try {
+        requestImport(request);
+        return { content: [{ type: 'text', text: 'Import requested. Review it in Ankerzug.' }] };
+      } catch (error) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: (error as Error).message }],
+        };
+      }
+    });
   server.registerTool(
     'import_training_session',
     {
@@ -33,17 +46,17 @@ export function registerImportTools(
         sessionId: z.string().min(1),
       }),
     },
-    (input) =>
-      write(async () => {
-        try {
-          requestImport({ kind: 'session', ...input });
-          return { content: [{ type: 'text', text: 'Import requested. Review it in Ankerzug.' }] };
-        } catch (error) {
-          return {
-            isError: true,
-            content: [{ type: 'text', text: (error as Error).message }],
-          };
-        }
-      }),
+    (input) => queue({ kind: 'session', ...input }),
+  );
+  server.registerTool(
+    'import_training_games',
+    {
+      description:
+        'Request local review of a .spiele.json package already in the local MCP import folder shown in Ankerzug settings. ' +
+        'Send only its filename. Ankerzug adds independent copies after the user confirms in the desktop app.',
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      inputSchema: z.strictObject({ filename: filename.endsWith('.spiele.json') }),
+    },
+    (input) => queue({ kind: 'games', ...input }),
   );
 }

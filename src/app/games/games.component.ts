@@ -10,12 +10,13 @@ import {
 import { FormsModule } from '@angular/forms';
 import { LibraryViewDirective } from '../shared/library-view.directive';
 import { Game } from '../models';
+import { GameImportPreviewComponent } from './game-import-preview.component';
 import { PlannerService } from '../planner.service';
 import { gameForms, GAME_RATINGS, GameImportPreview, gameErrors, newGame } from './games';
 @Component({
   selector: 'app-games',
   standalone: true,
-  imports: [FormsModule, LibraryViewDirective],
+  imports: [FormsModule, LibraryViewDirective, GameImportPreviewComponent],
   templateUrl: './games.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './games.component.css',

@@ -20,7 +20,9 @@ const imports = [
     title: 'Word als Trainingsspiel importieren',
     skill: gameSkill,
     format: gameFormat,
-    handoff: '',
+    handoff:
+      'Wenn die Datei im lokalen MCP-Importordner liegt, übergib den Dateinamen an import_training_games. ' +
+      'Andernfalls liefere das Paket als Datei und bitte darum, es im Importordner abzulegen.',
   },
 ];
 
