@@ -61,7 +61,7 @@ function createServer(request: McpRequest, readers: McpReaders, signal: AbortSig
   server.registerTool(
     'get_version',
     {
-      description: `Returns the version of the running Ankerzug desktop application. ${domainDiscoveryHint}`,
+      description: `Liest die Version der laufenden Ankerzug-Desktop-App. ${domainDiscoveryHint}`,
       annotations: { readOnlyHint: true },
       inputSchema: z.strictObject({}),
       outputSchema: z.strictObject({ version: z.string() }),
