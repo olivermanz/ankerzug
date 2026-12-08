@@ -78,11 +78,15 @@ describe('MCP webview dispatcher', () => {
     expect(initialized).toMatchObject({
       serverInfo: { name: 'ankerzug-mcp-poc' },
       capabilities: { resources: expect.any(Object) },
-      instructions: expect.stringContaining('as your first action'),
+      instructions: expect.stringContaining('als ersten Schritt die passende Ankerzug-Ressource'),
     });
     for (const resource of ['trainingsplanung', 'trainingseinheiten', 'belastungsplanung']) {
       expect(initialized.instructions).toContain(`ankerzug://domain/${resource}`);
     }
+    expect(initialized.instructions).toContain(
+      'preview_macrocycle, preview_mesocycles und preview_training_schedule in dieser Reihenfolge',
+    );
+    expect(initialized.instructions).toContain('ausdrücklich bestätigen');
     expect((await rpc('notifications/initialized', {}, 'read', null)).status).toBe(202);
     for (const mode of ['read', 'readWrite'] as const) {
       const readSnapshot = vi.fn(readFixture);
@@ -763,6 +767,29 @@ describe('MCP webview dispatcher', () => {
         expect(contents).toEqual([{ uri, mimeType: 'text/markdown', text: expect.any(String) }]);
         expect(contents[0].text).toContain(`# ${title} in Ankerzug`);
         expect(contents[0].text).toContain(section);
+        const workflow = {
+          trainingsplanung: [
+            'preview_macrocycle',
+            'preview_mesocycles',
+            'preview_training_schedule',
+            'apply_planning_preview',
+            'assignments.nextOffset',
+            'willPersistExclusion',
+            'Neustart',
+          ],
+          trainingseinheiten: [
+            'phaseAssignment',
+            'acceptSuggestedProfile',
+            'confirmWithoutSlot',
+            'confirmOverwrite',
+            'export_training_session_pdf',
+            'portrait',
+            'landscape',
+          ],
+          belastungsplanung: ['plannedProfile', 'suggestedProfile', 'plannedArrows.partial'],
+        };
+        for (const field of workflow[name as keyof typeof workflow])
+          expect(contents[0].text).toContain(field);
       }
     },
   );

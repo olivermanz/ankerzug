@@ -538,10 +538,14 @@ codex exec --ephemeral --ignore-user-config --skip-git-repo-check --sandbox read
   'Confirm the discovered Ankerzug MCP tool and call get_version without arguments. Report its structured result.'
 ```
 
-Verify that `tools/list` includes `get_version` with an empty input schema and
-`list_macrocycles`, `list_mesocycles`, `list_training_sessions`,
-`list_competitions`, `list_special_periods`, `list_individual_training_plans`
-and `list_individual_training_tasks` with read-only annotations.
+Verify that `tools/list` includes `get_version` with an empty input schema.
+Check the read-only annotations on `list_macrocycles`, `list_mesocycles`,
+`list_training_sessions`, `list_training_templates`, `list_competitions`,
+`list_special_periods`, `list_training_slots`,
+`list_individual_training_plans`, `list_individual_training_tasks` and the
+three planning previews. Check the write annotation on
+`apply_planning_preview` and its required `previewId`, `expectedRevision`
+and `confirmed` fields.
 The trace should contain a successful `mcp_tool_call` for
 `get_version` with no arguments and structured content containing just
 `version`. Compare it with the running application's version in **Info**.
@@ -671,6 +675,142 @@ verify the export is denied. With it enabled, export both orientations and
 check that each named A4 PDF has the expected page dimensions and saved contents. Open the attachment directly
 from the intended chat client and record whether it exposes the embedded
 resource as a downloadable PDF.
+
+### Macrocycle planning from an empty workspace
+
+Build the real native application with `pnpm explore build`, start a fresh run
+and enable authenticated **Lesen und Schreiben** in **Einstellungen → MCP**.
+Use the isolated endpoint and token as described above. Keep the fixture data,
+trace, screenshots and SQLite database in the exploration run, with the token
+out of evidence. On a host already using the fixed MCP port, use a separate
+test environment. On Linux, a private network namespace with loopback and
+access to the test display can isolate the endpoint. Run the application,
+exploration client and MCP calls in the same namespace. Keep native dialog smoke
+separate if the desktop dialog backend requires the regular user session.
+
+Use the default saved planning template. Read
+`ankerzug://domain/trainingsplanung` and `ankerzug://domain/trainingseinheiten`
+with the connected client. For each acceptance, show the final preview and
+obtain explicit confirmation before calling `apply_planning_preview` with
+its `previewId`, `expectedRevision` and `confirmed: true`. Record the
+committed revision and returned IDs.
+
+1. Call `preview_macrocycle` with the contents of
+   [fixtures/mcp-planning.json](fixtures/mcp-planning.json) as arguments.
+   Verify that the persisted workspace is empty before acceptance. Accept the
+   preview and use `list_macrocycles`, `list_competitions`,
+   `list_special_periods` and `list_training_slots` to check the new cycle,
+   resolved main competition and Tuesday retained slot. Verify that the end
+   date remains 2027-03-03, after the main event on 2027-02-28. Try a call in
+   **Lesen** and verify that it cannot write. After returning to write access
+   create a fresh preview for any pending decision. Check that results with
+   planning-text sharing off omit fixture names while preserving permitted
+   structural fields.
+2. Call `preview_mesocycles` with the saved `macrocycleId`. Compare the
+   proposal with the desktop phase preview and dismiss the desktop preview.
+   Check these inclusive dates and verify that the B event adds no split.
+
+   | Phase | Start      | End        |
+   | ----- | ---------- | ---------- |
+   | VP1   | 2027-01-04 | 2027-01-17 |
+   | VP2   | 2027-01-18 | 2027-02-07 |
+   | WP    | 2027-02-08 | 2027-02-21 |
+   | UWV   | 2027-02-22 | 2027-02-28 |
+   | UEP   | 2027-03-01 | 2027-03-03 |
+
+   Accept via MCP and compare the saved phases and target IDs with
+   `list_mesocycles`.
+
+3. Call `preview_training_schedule` with `macrocycleId` and a small `limit`,
+   such as 5. Continue using the same `previewId` and each `nextOffset`.
+   Compare against the desktop date preview and dismiss the desktop preview.
+   Check stable row IDs and counts across repeated pages. Expect 17 rows,
+   15 selected for 1,323 minutes, and 63 minutes on 2027-02-09. The skip on
+   2027-02-11 has reason `retainedSlotFilter` and the skip on 2027-03-02 has
+   reason `periodSuspended`. Accept the defaults. Retry the identical
+   confirmation and verify the same result and a single revision increment.
+   Confirm 15 saved records and their phases through `list_training_sessions`.
+4. Call `find_training_session_appointments` with the same `macrocycleId`,
+   `from` and `to` both set to `2027-02-25` and `startTime: "18:00"`.
+   The exact appointment belongs to UWV and suggests volume 1, intensity 2
+   and competition specificity 5. Check the stored values separately.
+   Confirm the session draft and call `create_training_session` with
+   [fixtures/mcp-training-session.json](fixtures/mcp-training-session.json)
+   plus the matching `macrocycleId`, `expectedRevision` and
+   `target: { kind: "existing", sessionId }` from the exact lookup. Include
+   `confirmOverwrite: true` in the target only after explicit authorization
+   when the appointment requires it. Verify the same session ID, 90 minutes,
+   UWV phase ID, profile 1/2/5 and `plannedArrows: { total: 48, partial: 48 }`.
+   Repeat with a fresh exact lookup and the required overwrite confirmation,
+   omitting `plannedArrowCount` from the pause block. Verify a `null` total
+   and a partial sum of 48, then restore the explicit zero if checking the
+   complete total in the final PDF.
+5. Wait for the save, restart the app using `pnpm explore restart` and
+   re-read the cycle, phases, slots and sessions through MCP. Compare their
+   IDs, assignments, profile, blocks and totals with the saved results.
+   An earlier preview ID must be unavailable. If an acceptance outcome is
+   unknown after restart, verify these saved records first.
+6. If the trainer declines the PDF, verify no export call occurs. With
+   consent, choose the A4 orientation and call
+   `export_training_session_pdf` with `macrocycleId`, `sessionId` and the
+   selected `orientation`. Verify denial with planning-text sharing off.
+   With sharing enabled, inspect the embedded PDF and saved contents. Use
+   `pdfinfo` or the desktop PDF viewer to check dimensions of about
+   595 × 842 points in portrait or 842 × 595 in landscape. Record file
+   dimensions and whether the intended client can download it.
+
+### Continue an existing macrocycle
+
+Use the saved fixture cycle in the same isolated run. Open a phase preview and
+verify that applying it requires an explicit replacement decision. Inspect its
+retained phases and old and proposed assignments, including further assignment
+pages. Continue with `previewId` and `replacement: "replace"` after approval.
+Try a phase profile edit using `edits` keyed by `phaseId`. Verify that the
+edited draft receives a new ID and that an earlier version cannot be applied.
+Leave the edited draft unapplied so the schedule test starts from the original
+saved phases and appointments.
+In a compatibility fixture with an existing manually assigned phase and
+mesocycle goal reference, verify that both references survive replacement.
+
+For regeneration, start from the 15 accepted appointments. Edit the
+2027-01-05 occurrence with `create_training_session` and an exact lookup,
+giving it concrete training content. Also create an explicitly confirmed
+manual session on 2027-01-06 at 20:00. Use `preview_macrocycle` with
+`macrocycleId` and `changes` to move the Tuesday slot to 20:00, add a Friday
+slot at 18:00 valid only on 2027-01-08, and add an unavailable suspended
+period from 2027-01-07 through 2027-01-08. Verify schedule impact and accept
+the inputs. Verify that `preview_training_schedule` rejects initial mode and
+proposes regeneration.
+
+Compare its conflict and reason data with the desktop regeneration preview.
+The edited 2027-01-05 session requires a decision, the manual session offers
+only `keep`, and the untouched 2027-01-07 session is proposed for removal.
+Check the two saved exclusions and the suppressed Friday slot separately.
+The suppressed row reports `temporarySuppression` without
+`willPersistExclusion`. Verify that an unresolved preview cannot be accepted
+and an invalid override of the manual row is denied. Submit
+`overrides: [{ rowId, choice: "keep" }]` for the edited session and confirm
+the new preview. Check that the old ID is refused and the effective edited
+time stays 18:00. After restart, check that the edited content and manual
+session remain, the untouched suspended session was removed and the two
+saved exclusions persist without a new Friday exclusion. Where present in
+the fixture, compare cancelled and moved records and linked replacements
+before and after regeneration.
+
+For the batch profile opt-in, use a separate initial preview with
+`acceptSuggestedProfile: true` and verify that the chosen values match the
+effective phase and date. Regenerate again after a slot adjustment and
+verify that saved dimension values are preserved. For a realistic paging
+check, use a separate eight-year cycle with two weekly slots, record timings
+on the first and last pages and submit a compact override by the last page's
+`rowId`. Keep arguments under 16 KiB, and report page and apply times against
+the native transport timeout.
+
+Record the tested revision, OS, webview, tool trace, fixture and before and
+after screenshots. This workflow exercises the native build and SQLite
+restart on the tested host. Use the
+[release acceptance gates](#release-acceptance-gates) for packaged and
+cross-platform checks.
 
 ### macOS MCP validation — 2026-11-28
 
