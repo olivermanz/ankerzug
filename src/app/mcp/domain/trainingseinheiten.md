@@ -20,6 +20,10 @@ In einen Inhaltsblock kann der Trainer die erste offene oder begonnene Aufgabe j
 
 Über MCP führt `list_individual_training_plans` die gespeicherten Pläne mit ihrer `archerPlanId` auf. `list_individual_training_tasks` filtert nach Plan-ID, Aufgabenstatus und Zeitraum. Schützennamen, Aufgabentexte und Freitexte aus gemeinsamen Trainingsblöcken sind erst nach der ausdrücklichen Freigabe in den MCP-Einstellungen mit gültigem Token abrufbar.
 
+Für die Anlage sind **Lesen und Schreiben** und die Freigabe für Schützennamen und Planungstexte erforderlich. Wähle den Makrozyklus und prüfe mit `list_individual_training_plans`, ob der Schütze bereits einen Plan hat. Fehlt er, bestätige mit dem Nutzer Name, Bogenklasse und Altersklasse und rufe `create_individual_training_plan` mit `macrocycleId`, `name`, optional `bowClass`, `ageClass` und `confirmed: true` auf. Für die Altersklasse **Schütze** lautet der API-Wert `schuetze`.
+
+Stelle die Aufgabe zur ausdrücklichen Bestätigung vor. Rufe danach `create_individual_training_task` mit `macrocycleId`, `archerPlanId`, `title`, `sessionType` und `confirmed: true` auf. `description`, `startDate`, `endDate` und `plannedArrowCount` sind optional. Der Aufruf legt eine offene Aufgabe an und liefert ihre `taskId`. Prüfe den gespeicherten Stand mit den Lesewerkzeugen, besonders vor einem erneuten Aufruf nach einer verlorenen Antwort. Die Aufgabe bleibt im Individualplan, bis der Trainer ihren Text bei Bedarf in einen Trainingsblock übernimmt.
+
 ## Eine Trainingseinheit im Chat anlegen
 
 1. **Termin klären.** Ermittle bei relativen Angaben zuerst das lokale Datum über `list_macrocycles` mit `limit: 1`. Suche „morgen“ am Folgetag und „diese Woche“ bis Sonntag. Nutze `find_training_session_appointments` für Zeiträume bis zu 31 Tagen. Nenne bei mehreren Treffern Datum, Startzeit, Dauer und Makrozyklus. Lass den Nutzer den Termin wählen. Prüfe ihn danach exakt mit `from` und `to` am selben Tag sowie `startTime` im Format `HH:mm`. Verwende die `expectedRevision` aus dieser Prüfung.

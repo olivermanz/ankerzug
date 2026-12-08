@@ -676,6 +676,18 @@ check that each named A4 PDF has the expected page dimensions and saved contents
 from the intended chat client and record whether it exposes the embedded
 resource as a downloadable PDF.
 
+### Individual training over MCP
+
+In an isolated native workspace, create a macrocycle and enable authenticated
+**Lesen und Schreiben** with planning-text sharing. Confirm an archer profile,
+create it with `create_individual_training_plan`, then use the returned
+`archerPlanId` to create a confirmed task with `create_individual_training_task`.
+Check that the task is open in the desktop Individualtraining view and with
+`list_individual_training_tasks`. Restart and verify both records and their IDs.
+Try a duplicate name, a reversed date range, a plan ID from another cycle and
+calls without confirmation. Verify that read-only access and disabled planning-text
+sharing deny writes and that rejected calls leave the plan unchanged.
+
 ### Macrocycle planning from an empty workspace
 
 Build the real native application with `pnpm explore build`, start a fresh run

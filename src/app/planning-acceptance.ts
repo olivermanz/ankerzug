@@ -20,6 +20,24 @@ function identifiedList(value: unknown): value is PlanningRecord[] {
   );
 }
 
+function publishIndividualTrainingAdditions(
+  current: MacroCycle,
+  previous: MacroCycle,
+  next: MacroCycle,
+) {
+  const previousPlans = new Map((previous.individualPlans ?? []).map((plan) => [plan.id, plan]));
+  for (const plan of next.individualPlans ?? []) {
+    const before = previousPlans.get(plan.id);
+    const live = current.individualPlans?.find(({ id }) => id === plan.id);
+    if (!before && !live) {
+      (current.individualPlans ??= []).push(plan);
+    } else if (before && live) {
+      const taskIds = new Set([...before.tasks, ...live.tasks].map(({ id }) => id));
+      live.tasks.push(...plan.tasks.filter(({ id }) => !taskIds.has(id)));
+    }
+  }
+}
+
 /**
  * Publish the accepted changes in place, retaining open editor bindings and any
  * newer edits to the same fields that the desktop autosave still has to write.
@@ -37,6 +55,10 @@ export function publishPlanningChanges(
   ): void {
     for (const key of Object.keys(accepted) as Array<keyof T>) {
       if (samePlanValue(before[key], accepted[key])) continue;
+      if (mergeLists && key === 'individualPlans') {
+        publishIndividualTrainingAdditions(current, previous, next);
+        continue;
+      }
       const liveValue = live[key];
       const oldValue = before[key];
       const savedValue = accepted[key];
