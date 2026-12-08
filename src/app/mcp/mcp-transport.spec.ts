@@ -17,6 +17,7 @@ const readFixture = async (): Promise<Snapshot> => ({
 const readers: McpReaders = {
   readAppVersion: readVersion,
   readSnapshot: readFixture,
+  readRecentDiagnostics: () => [],
   requestImport: () => undefined,
 };
 
@@ -27,12 +28,14 @@ function rpc(
   id: number | null = 1,
   overrides: Partial<McpReaders> = {},
   shareArcherNames = false,
+  shareDiagnostics = false,
 ) {
   return dispatchMcp(
     {
       id: 'ipc',
       mode,
       shareArcherNames,
+      shareDiagnostics,
       headers,
       body: JSON.stringify({ jsonrpc: '2.0', ...(id !== null && { id }), method, params }),
     },
@@ -95,8 +98,42 @@ describe('MCP webview dispatcher', () => {
           name: 'import_training_games',
           annotations: expect.objectContaining({ readOnlyHint: false }),
         }),
+        expect.objectContaining({
+          name: 'list_recent_diagnostics',
+          annotations: { readOnlyHint: true },
+        }),
       ]);
       expect(readSnapshot).not.toHaveBeenCalled();
+    }
+  });
+
+  it('serves error help without diagnostic consent and gates both diagnostic payloads', async () => {
+    const uri = 'ankerzug://support/fehlerhilfe';
+    expect(message(await rpc('resources/list')).result.resources).toContainEqual(
+      expect.objectContaining({ uri }),
+    );
+    expect(message(await rpc('resources/read', { uri })).result.contents).toEqual([
+      expect.objectContaining({ text: expect.stringContaining('MCP_PORT_BIND_FAILED') }),
+    ]);
+
+    const events = [
+      { timestamp: '2026-12-08T09:00:00.000Z', operation: 'workspace-save', code: 'conflict' },
+    ] as const;
+    const readRecentDiagnostics = vi.fn(() => [...events]);
+    const args = { name: 'list_recent_diagnostics', arguments: { limit: 1 } };
+    expect(
+      message(await rpc('tools/call', args, 'read', 1, { readRecentDiagnostics }, true)).result
+        .isError,
+    ).toBe(true);
+    expect(readRecentDiagnostics).not.toHaveBeenCalled();
+
+    for (const mode of ['read', 'readWrite'] as const) {
+      const result = message(
+        await rpc('tools/call', args, mode, 1, { readRecentDiagnostics }, false, true),
+      ).result;
+      expect(result.structuredContent).toEqual({ version: await readVersion(), events });
+      expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
+      expect(readRecentDiagnostics).toHaveBeenLastCalledWith(1);
     }
   });
 
@@ -203,6 +240,7 @@ describe('MCP webview dispatcher', () => {
         id: 'ipc',
         mode: 'read',
         shareArcherNames: false,
+        shareDiagnostics: false,
         headers: { ...headers, 'mcp-protocol-version': revision, 'mcp-method': 'server/discover' },
         body: JSON.stringify({
           jsonrpc: '2.0',
@@ -269,7 +307,14 @@ describe('MCP webview dispatcher', () => {
 
   it('returns defined protocol errors for malformed requests', async () => {
     const result = await dispatchMcp(
-      { id: 'ipc', mode: 'read', shareArcherNames: false, headers, body: '{' },
+      {
+        id: 'ipc',
+        mode: 'read',
+        shareArcherNames: false,
+        shareDiagnostics: false,
+        headers,
+        body: '{',
+      },
       readers,
     );
     expect(result.status).toBe(400);
@@ -284,6 +329,7 @@ describe('MCP saved planning queries', () => {
     mode: McpAccessMode = 'read',
     readSnapshot = readFixture,
     shareArcherNames = false,
+    shareDiagnostics = false,
   ) {
     return message(
       await rpc(

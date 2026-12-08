@@ -1,4 +1,5 @@
 import { Component, inject, linkedSignal, signal } from '@angular/core';
+import { DiagnosticsService, type DiagnosticOperation } from '../diagnostics.service';
 import type { SessionImportMode, SessionImportPreview } from '../exports/session-import';
 import { GameImportPreviewComponent } from '../games/game-import-preview.component';
 import type { GameImportPreview } from '../games/games';
@@ -18,6 +19,7 @@ type ImportReview = { request: McpImportRequest } & (
 export class McpImportComponent {
   private readonly planner = inject(PlannerService);
   private readonly mcp = inject(McpService);
+  private readonly diagnostics = inject(DiagnosticsService);
   protected readonly pending = this.mcp.pendingImport;
   protected readonly ready = this.planner.ready;
   protected readonly preview = linkedSignal<McpImportRequest | null, ImportReview | null>({
@@ -29,25 +31,28 @@ export class McpImportComponent {
   protected readonly notice = signal('');
 
   protected async review(request: McpImportRequest): Promise<void> {
-    await this.run(async () => {
-      const preview: ImportReview =
-        request.kind === 'session'
-          ? {
-              request,
-              kind: 'session',
-              session: await this.planner.previewMcpSessionImport(
-                request.filename,
-                request.macrocycleId,
-                request.sessionId,
-              ),
-            }
-          : {
-              request,
-              kind: 'games',
-              games: await this.planner.previewMcpGameImport(request.filename),
-            };
-      if (this.pending() === request) this.preview.set(preview);
-    });
+    await this.run(
+      request.kind === 'session' ? 'mcp-session-import-review' : 'mcp-game-import-review',
+      async () => {
+        const preview: ImportReview =
+          request.kind === 'session'
+            ? {
+                request,
+                kind: 'session',
+                session: await this.planner.previewMcpSessionImport(
+                  request.filename,
+                  request.macrocycleId,
+                  request.sessionId,
+                ),
+              }
+            : {
+                request,
+                kind: 'games',
+                games: await this.planner.previewMcpGameImport(request.filename),
+              };
+        if (this.pending() === request) this.preview.set(preview);
+      },
+    );
   }
 
   protected cancel(): void {
@@ -77,13 +82,16 @@ export class McpImportComponent {
 
   private async accept(preview: ImportReview, apply: () => Promise<void>): Promise<void> {
     if (preview.request !== this.pending()) return;
-    await this.run(async () => {
-      try {
-        await apply();
-      } finally {
-        if (this.pending() === preview.request) this.mcp.dismissImport();
-      }
-    });
+    await this.run(
+      preview.kind === 'session' ? 'mcp-session-import-apply' : 'mcp-game-import-apply',
+      async () => {
+        try {
+          await apply();
+        } finally {
+          if (this.pending() === preview.request) this.mcp.dismissImport();
+        }
+      },
+    );
   }
 
   protected canReplace({ target }: SessionImportPreview): boolean {
@@ -93,7 +101,7 @@ export class McpImportComponent {
     );
   }
 
-  private async run(action: () => Promise<void>): Promise<void> {
+  private async run(operation: DiagnosticOperation, action: () => Promise<void>): Promise<void> {
     if (this.busy()) return;
     this.busy.set(true);
     this.error.set('');
@@ -101,6 +109,7 @@ export class McpImportComponent {
     try {
       await action();
     } catch (error) {
+      this.diagnostics.recordFailure(operation, error);
       this.error.set((error as Error).message);
     } finally {
       this.busy.set(false);

@@ -1,5 +1,7 @@
 import { createMcpHandler, McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import type { DiagnosticEvent } from '../diagnostics.service';
+import { diagnosticInstructions, registerDiagnosticTools } from './mcp-diagnostics';
 import type { Snapshot } from '../models';
 import {
   domainDiscoveryHint,
@@ -16,6 +18,7 @@ export interface McpRequest {
   id: string;
   mode: McpAccessMode;
   shareArcherNames: boolean;
+  shareDiagnostics: boolean;
   headers: Record<string, string>;
   body: string;
 }
@@ -29,6 +32,7 @@ export interface McpResponse {
 export interface McpReaders {
   readAppVersion: () => Promise<string>;
   readSnapshot: () => Promise<Snapshot>;
+  readRecentDiagnostics: (limit: number) => DiagnosticEvent[];
   requestImport: (request: McpImportRequest) => void;
 }
 
@@ -50,7 +54,7 @@ function createServer(request: McpRequest, readers: McpReaders): McpServer {
   const { mode, shareArcherNames } = request;
   const server = new McpServer(
     { name: 'ankerzug-mcp-poc', version: '1.0.0' },
-    { instructions: [domainInstructions, importInstructions].join('\n') },
+    { instructions: [domainInstructions, importInstructions, diagnosticInstructions].join('\n') },
   );
   registerDomainResources(server);
   registerImportResources(server);
@@ -72,11 +76,17 @@ function createServer(request: McpRequest, readers: McpReaders): McpServer {
     runMcpTool(mode, 'read', run),
   );
   registerImportTools(server, readers.requestImport, (run) => runMcpTool(mode, 'write', run));
+  registerDiagnosticTools(
+    server,
+    request.shareDiagnostics === true,
+    readers.readAppVersion,
+    readers.readRecentDiagnostics,
+  );
   return server;
 }
 
 export async function dispatchMcp(request: McpRequest, readers: McpReaders): Promise<McpResponse> {
-  // Rust supplies the access mode and the saved name sharing permission.
+  // Rust supplies the access mode and saved sharing permissions.
   const transport = createMcpHandler(() => createServer(request, readers));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4_000);

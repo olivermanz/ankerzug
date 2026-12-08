@@ -10,6 +10,7 @@ pub(crate) struct Request {
     pub(super) id: String,
     pub(super) mode: AccessMode,
     pub(super) share_archer_names: bool,
+    pub(super) share_diagnostics: bool,
     pub(super) headers: HashMap<String, String>,
     pub(super) body: String,
 }
@@ -65,6 +66,7 @@ impl Bridge {
         &self,
         mode: AccessMode,
         share_archer_names: bool,
+        share_diagnostics: bool,
         headers: HashMap<String, String>,
         body: String,
         timeout: Duration,
@@ -87,6 +89,7 @@ impl Bridge {
                 id,
                 mode,
                 share_archer_names,
+                share_diagnostics,
                 headers,
                 body,
             })
@@ -108,6 +111,7 @@ mod tests {
         bridge
             .dispatch(
                 AccessMode::ReadWrite,
+                false,
                 false,
                 HashMap::new(),
                 body.into(),
