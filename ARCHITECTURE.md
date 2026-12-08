@@ -734,8 +734,8 @@ dataVersion: 2, templates: Template[] }`, with at least one complete template.
 Users export one template or all current templates independently of a macrocycle.
 Rust strictly validates package versions, template/block IDs, values and enums.
 `read_template_package` opens a native file picker; `export_plan_file` accepts
-format `templates` and validates the same package before saving. Both reuse the
-existing 20 MB limit, scoped dialogs, UTF-8 handling and safe file replacement.
+format `templates` and validates the same package before saving. Both use a
+100 MiB limit, scoped dialogs, UTF-8 handling and safe file replacement.
 
 Angular previews template names/counts and identifier collisions, remaps every
 imported template/block ID, and appends independent copies with the existing
