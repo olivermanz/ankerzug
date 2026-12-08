@@ -546,6 +546,19 @@ The trace should contain a successful `mcp_tool_call` for
 `get_version` with no arguments and structured content containing just
 `version`. Compare it with the running application's version in **Info**.
 Confirm that the tool works in both **Lesen** and **Lesen und Schreiben**.
+Confirm that the read-only `list_recent_diagnostics` tool is discoverable in both
+modes. Read `ankerzug://support/fehlerhilfe` before enabling diagnostic sharing.
+Verify that the tool denies access while the **Fehlerdiagnosen für MCP freigeben**
+setting is off. In authenticated write mode queue a games import for an absent
+`.spiele.json` package and select the action to read and review it in Ankerzug.
+After the missing-file error, enable diagnostic sharing and save. Call the tool
+with `limit: 1` and verify the app version and the `mcp-game-import-review`
+event. Check that the event contains only the UTC timestamp, operation and code in
+both response representations. Switch to **Lesen** and repeat. Restart and verify
+that the saved permission remains enabled and the event buffer is empty. Revoke
+the permission, save and verify that the call is denied again. Repeat with
+authentication disabled to verify that this also blocks access.
+
 Run concurrent calls with distinct JSON-RPC IDs and verify both replies.
 Verify that `import_training_session` returns a tool error in read-only mode.
 With authenticated read-write access, prepare the MCP import directory from

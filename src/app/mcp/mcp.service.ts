@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { getVersion } from '@tauri-apps/api/app';
 import { Channel, isTauri } from '@tauri-apps/api/core';
 import { DataAccessService } from '../data-access.service';
+import { DiagnosticsService } from '../diagnostics.service';
 import type { McpImportRequest } from './mcp-import-tools';
 import type { McpAccessMode, McpRequest } from './mcp-transport';
 
@@ -10,6 +11,7 @@ export interface McpSettings {
   mode: McpAccessMode;
   authentication: boolean;
   shareArcherNames: boolean;
+  shareDiagnostics: boolean;
   token: string;
 }
 
@@ -32,6 +34,7 @@ export function mcpError(error: unknown): string {
 @Injectable({ providedIn: 'root' })
 export class McpService {
   private readonly data = inject(DataAccessService);
+  private readonly diagnostics = inject(DiagnosticsService);
   private readonly pending = signal<McpImportRequest | null>(null);
   readonly pendingImport = this.pending.asReadonly();
 
@@ -68,6 +71,7 @@ export class McpService {
     const response = await dispatch(request, {
       readAppVersion: getVersion,
       readSnapshot: () => this.data.load(),
+      readRecentDiagnostics: (limit) => this.diagnostics.recent(limit),
       requestImport: (importRequest) => {
         if (this.pending()) throw new Error('Review or cancel the pending import in Ankerzug.');
         this.pending.set(importRequest);

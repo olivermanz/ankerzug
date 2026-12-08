@@ -39,7 +39,9 @@ export class McpSettingsComponent {
     this.edits.update((edits) => ({
       ...edits,
       [key]: value,
-      ...(key === 'authentication' && value === false ? { shareArcherNames: false } : {}),
+      ...(key === 'authentication' && value === false
+        ? { shareArcherNames: false, shareDiagnostics: false }
+        : {}),
     }));
     this.error.set('');
     this.notice.set('');
