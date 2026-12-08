@@ -1,37 +1,52 @@
 import { Component, inject, linkedSignal, signal } from '@angular/core';
 import type { SessionImportMode, SessionImportPreview } from '../exports/session-import';
+import { GameImportPreviewComponent } from '../games/game-import-preview.component';
+import type { GameImportPreview } from '../games/games';
 import { PlannerService } from '../planner.service';
 import type { McpImportRequest } from './mcp-import-tools';
 import { McpService } from './mcp.service';
 
+type ImportReview = { request: McpImportRequest } & (
+  { kind: 'session'; session: SessionImportPreview } | { kind: 'games'; games: GameImportPreview }
+);
+
 @Component({
   selector: 'app-mcp-import',
   templateUrl: './mcp-import.component.html',
+  imports: [GameImportPreviewComponent],
 })
 export class McpImportComponent {
   private readonly planner = inject(PlannerService);
   private readonly mcp = inject(McpService);
   protected readonly pending = this.mcp.pendingImport;
   protected readonly ready = this.planner.ready;
-  protected readonly preview = linkedSignal<
-    McpImportRequest | null,
-    {
-      request: McpImportRequest;
-      session: SessionImportPreview;
-    } | null
-  >({ source: this.pending, computation: () => null });
+  protected readonly preview = linkedSignal<McpImportRequest | null, ImportReview | null>({
+    source: this.pending,
+    computation: () => null,
+  });
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly notice = signal('');
 
   protected async review(request: McpImportRequest): Promise<void> {
     await this.run(async () => {
-      const session = await this.planner.previewMcpSessionImport(
-        request.filename,
-        request.macrocycleId,
-        request.sessionId,
-      );
-      if (this.pending() === request) this.preview.set({ request, session });
+      const preview: ImportReview =
+        request.kind === 'session'
+          ? {
+              request,
+              kind: 'session',
+              session: await this.planner.previewMcpSessionImport(
+                request.filename,
+                request.macrocycleId,
+                request.sessionId,
+              ),
+            }
+          : {
+              request,
+              kind: 'games',
+              games: await this.planner.previewMcpGameImport(request.filename),
+            };
+      if (this.pending() === request) this.preview.set(preview);
     });
   }
 
@@ -42,13 +57,29 @@ export class McpImportComponent {
     this.notice.set('');
   }
 
-  protected async accept(mode: SessionImportMode): Promise<void> {
+  protected async acceptSession(mode: SessionImportMode): Promise<void> {
     const preview = this.preview();
-    if (!preview || preview.request !== this.pending()) return;
+    if (preview?.kind !== 'session') return;
+    await this.accept(preview, async () => {
+      await this.planner.importIntoSession(preview.session, mode);
+      this.notice.set('Trainingsinhalte lokal gespeichert.');
+    });
+  }
+
+  protected async acceptGames(): Promise<void> {
+    const preview = this.preview();
+    if (preview?.kind !== 'games') return;
+    await this.accept(preview, async () => {
+      await this.planner.importGames(preview.games);
+      this.notice.set(`${preview.games.games.length} Trainingsspiele lokal gespeichert.`);
+    });
+  }
+
+  private async accept(preview: ImportReview, apply: () => Promise<void>): Promise<void> {
+    if (preview.request !== this.pending()) return;
     await this.run(async () => {
       try {
-        await this.planner.importIntoSession(preview.session, mode);
-        this.notice.set('Trainingsinhalte lokal gespeichert.');
+        await apply();
       } finally {
         if (this.pending() === preview.request) this.mcp.dismissImport();
       }

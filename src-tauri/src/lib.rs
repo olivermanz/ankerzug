@@ -237,6 +237,7 @@ pub fn run() {
             mcp::mcp_attach,
             mcp::mcp_prepare_import_directory,
             mcp::mcp_read_session_import,
+            mcp::mcp_read_game_import,
             mcp::mcp_save,
             mcp::mcp_rotate,
             mcp::mcp_copy,
