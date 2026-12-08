@@ -5,6 +5,7 @@ import { DataAccessService } from '../data-access.service';
 import { DiagnosticsService } from '../diagnostics.service';
 import { PlannerService } from '../planner.service';
 import type { McpImportRequest } from './mcp-import-tools';
+import { PlanningPreviewStore } from './mcp-planning-previews';
 import type { McpAccessMode, McpRequest } from './mcp-transport';
 
 export interface McpSettings {
@@ -37,6 +38,7 @@ export class McpService {
   private readonly data = inject(DataAccessService);
   private readonly diagnostics = inject(DiagnosticsService);
   private readonly planner = inject(PlannerService);
+  private readonly planningPreviews = new PlanningPreviewStore();
   private readonly pending = signal<McpImportRequest | null>(null);
   readonly pendingImport = this.pending.asReadonly();
 
@@ -73,6 +75,9 @@ export class McpService {
     const response = await dispatch(request, {
       readAppVersion: getVersion,
       readSnapshot: () => this.data.load(),
+      planningPreviews: this.planningPreviews,
+      savePlanningCandidate: (candidate, revision, signal, authorize) =>
+        this.planner.savePlanningCandidate(candidate, revision, signal, authorize),
       saveSessionPlan: (plan, signal) => this.planner.saveSessionPlan(plan, signal),
       buildSessionPdf: async (macrocycleId, sessionId, orientation) => {
         const { workspace } = await this.data.load();
@@ -103,13 +108,23 @@ export class McpService {
   }
 
   async save(settings: McpSettings): Promise<void> {
-    this.current.set(await this.data.call<McpStatus>('mcp_save', { settings }));
-    this.dismissImport();
+    const resumePreviews = this.planningPreviews.suspend();
+    try {
+      this.current.set(await this.data.call<McpStatus>('mcp_save', { settings }));
+      this.dismissImport();
+    } finally {
+      resumePreviews();
+    }
   }
 
   async rotate(): Promise<void> {
-    this.current.set(await this.data.call<McpStatus>('mcp_rotate'));
-    this.dismissImport();
+    const resumePreviews = this.planningPreviews.suspend();
+    try {
+      this.current.set(await this.data.call<McpStatus>('mcp_rotate'));
+      this.dismissImport();
+    } finally {
+      resumePreviews();
+    }
   }
 
   prepareImportDirectory(): Promise<void> {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { DEFAULT_CATEGORY_CATALOG, PERIOD_TYPES, PHASES, phaseFor, POLICIES } from '../models';
 import type { Content, MacroCycle, Snapshot } from '../models';
 import { localDate, validDate } from '../planning';
+import { projectTrainingSlot } from './mcp-macrocycle-preview';
 
 const date = z.iso.date().refine(validDate, 'Expected a real calendar date in YYYY-MM-DD format.');
 const paginationSchema = z.strictObject({
@@ -423,6 +424,24 @@ export function registerPlanningTools(
           trainingPolicy: period.trainingPolicy,
           trainingPolicyLabel: POLICIES[period.trainingPolicy],
           durationPercent: period.durationPercent,
+          retainedSlotIds: period.retainedSlotIds,
+        }),
+      ),
+  );
+
+  register(
+    'list_training_slots',
+    'Liest gespeicherte wiederkehrende Trainingsslots eines Makrozyklus in Planreihenfolge.',
+    pageSchema.required({ macrocycleId: true }),
+    (snapshot, query) =>
+      page(
+        selectedCycles(snapshot, query).flatMap((cycle) =>
+          cycle.slots.map((slot) => ({ cycle, slot })),
+        ),
+        query,
+        ({ cycle, slot }) => ({
+          ...cycleReference(cycle),
+          ...projectTrainingSlot(slot, shareArcherNames),
         }),
       ),
   );

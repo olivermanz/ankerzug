@@ -10,6 +10,7 @@ import {
 import { importInstructions, registerImportResources } from './mcp-import-resources';
 import { registerImportTools, type McpImportRequest } from './mcp-import-tools';
 import { registerPlanningTools } from './mcp-planning-tools';
+import { registerPlanningPreviewTools, type McpPreviewTools } from './mcp-preview-tools';
 import { registerSessionTools, type McpSessionTools } from './mcp-session-tools';
 
 export type McpAccessMode = 'read' | 'readWrite';
@@ -29,7 +30,7 @@ export interface McpResponse {
   body: string;
 }
 
-export interface McpReaders extends McpSessionTools {
+export interface McpReaders extends McpSessionTools, McpPreviewTools {
   readAppVersion: () => Promise<string>;
   readRecentDiagnostics: (limit: number) => DiagnosticEvent[];
   requestImport: (request: McpImportRequest) => void;
@@ -73,6 +74,13 @@ function createServer(request: McpRequest, readers: McpReaders, signal: AbortSig
   );
   registerPlanningTools(server, readers.readSnapshot, shareArcherNames === true, (run) =>
     runMcpTool(mode, 'read', run),
+  );
+  registerPlanningPreviewTools(
+    server,
+    readers,
+    { mode, shareArcherNames: shareArcherNames === true },
+    (run) => runMcpTool(mode, 'write', run),
+    signal,
   );
   registerImportTools(server, readers.requestImport, (run) => runMcpTool(mode, 'write', run));
   registerSessionTools(

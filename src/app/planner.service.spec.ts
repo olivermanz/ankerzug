@@ -45,6 +45,114 @@ describe('serialized autosave', () => {
     vi.useRealTimers();
     TestBed.resetTestingModule();
   });
+
+  it('checks revision and cancellation after settling desktop edits, before saving a detached planning proposal', async () => {
+    const cycle = service.workspace().cycles[0];
+    const proposal = {
+      cycle: { ...structuredClone(cycle), name: 'Verbindlicher Entwurf' },
+      create: false,
+    };
+    const authorize = vi.fn();
+    const abort = new AbortController();
+    cycle.name = 'Desktop-Änderung';
+    service.changed();
+    await expect(
+      service.savePlanningCandidate(proposal, 1, abort.signal, authorize),
+    ).rejects.toThrow('geändert');
+    expect(access.save).toHaveBeenCalledTimes(1);
+    expect(access.save.mock.lastCall![0].workspace.cycles[0].name).toBe('Desktop-Änderung');
+    abort.abort();
+    await expect(
+      service.savePlanningCandidate(proposal, 2, abort.signal, authorize),
+    ).rejects.toThrow();
+    expect(access.save).toHaveBeenCalledTimes(1);
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
+  it('publishes the accepted fields while retaining object identity, replaced desktop workspace and legacy references', async () => {
+    service.workspace.set(structuredClone((compatibilityBackup as Backup).workspace));
+    const [cycle] = service.workspace().cycles;
+    const firstSession = cycle.sessions[0];
+    const proposal = {
+      cycle: { ...structuredClone(cycle), name: 'Verbindlicher Entwurf' },
+      create: false,
+    };
+    let finish!: () => void;
+    access.save.mockImplementationOnce(
+      (input: SaveInput) =>
+        new Promise<Snapshot>((resolve) => {
+          finish = () => resolve({ revision: 2, workspace: input.workspace });
+        }),
+    );
+    const signal = new AbortController().signal;
+    const applying = service.savePlanningCandidate(proposal, 1, signal, () => undefined);
+    await Promise.resolve();
+    expect(cycle.name).not.toBe(proposal.cycle.name);
+    const unrelated = valid();
+    service.workspace.set({ ...service.workspace(), cycles: [cycle, unrelated] });
+    service.changed();
+    finish();
+    await expect(applying).resolves.toBe(2);
+    await service.settled();
+    expect(service.revision).toBe(3);
+    expect(service.workspace().cycles).toEqual([proposal.cycle, unrelated]);
+    expect(service.workspace().cycles[0]).toBe(cycle);
+    expect(service.workspace().cycles[0].sessions[0]).toBe(firstSession);
+    expect(access.save.mock.calls[0][0].workspace.cycles).toEqual([proposal.cycle]);
+    expect(access.save.mock.calls[1][0].workspace.cycles).toEqual([proposal.cycle, unrelated]);
+  });
+
+  it('never sends a rejected planning candidate through unrelated desktop autosave', async () => {
+    const [cycle] = service.workspace().cycles;
+    const proposal = {
+      cycle: { ...structuredClone(cycle), name: 'Nicht gespeichert' },
+      create: false,
+    };
+    let reject!: () => void;
+    access.save.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = () => fail({ code: 'storage', message: 'A private database path' });
+        }),
+    );
+    const applying = service.savePlanningCandidate(
+      proposal,
+      1,
+      new AbortController().signal,
+      () => undefined,
+    );
+    await Promise.resolve();
+    cycle.competitions[0].name = 'Desktop-Wettkampf';
+    service.changed();
+    reject();
+    await expect(applying).rejects.toThrow('konnte nicht gespeichert werden');
+    await service.settled();
+    expect(service.revision).toBe(2);
+    expect(access.save.mock.calls[1][0].workspace.cycles[0]).toMatchObject({
+      name: cycle.name,
+      competitions: [{ name: 'Desktop-Wettkampf' }],
+    });
+    expect(cycle.name).not.toBe(proposal.cycle.name);
+  });
+
+  it('only accepts one of two detached planning candidates at the same revision', async () => {
+    const [cycle] = service.workspace().cycles;
+    const accept = (name: string) =>
+      service.savePlanningCandidate(
+        { cycle: { ...structuredClone(cycle), name }, create: false },
+        1,
+        new AbortController().signal,
+        () => undefined,
+      );
+    const [first, second] = await Promise.allSettled([accept('Bestätigt'), accept('Veraltet')]);
+    expect(first).toEqual({ status: 'fulfilled', value: 2 });
+    expect(second).toMatchObject({
+      status: 'rejected',
+      reason: { message: expect.stringContaining('geändert') },
+    });
+    expect(cycle.name).toBe('Bestätigt');
+    expect(access.save).toHaveBeenCalledTimes(1);
+  });
   it('only writes new referenced content PDFs, retries failed saves and reads persisted bytes on demand', async () => {
     const workspace = structuredClone((compatibilityBackup as Backup).workspace);
     service.workspace.set(workspace);

@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import fixture from '../../../fixtures/workspace-v2.json';
+import planningFixture from '../../../fixtures/mcp-planning.json';
 import type { Snapshot } from '../models';
-import { localDate } from '../planning';
+import { acceptPreview, generatePreview, localDate } from '../planning';
 import { dispatchMcp, runMcpTool, type McpAccessMode, type McpReaders } from './mcp-transport';
+import { PlanningPreviewStore } from './mcp-planning-previews';
 
 const headers = {
   'content-type': 'application/json',
@@ -17,6 +19,8 @@ const readFixture = async (): Promise<Snapshot> => ({
 const readers: McpReaders = {
   readAppVersion: readVersion,
   readSnapshot: readFixture,
+  planningPreviews: new PlanningPreviewStore(),
+  savePlanningCandidate: vi.fn(),
   readRecentDiagnostics: () => [],
   requestImport: () => undefined,
   saveSessionPlan: vi.fn(),
@@ -89,9 +93,26 @@ describe('MCP webview dispatcher', () => {
           'list_training_templates',
           'list_competitions',
           'list_special_periods',
+          'list_training_slots',
           'list_individual_training_plans',
           'list_individual_training_tasks',
         ].map((name) => expect.objectContaining({ name, annotations: { readOnlyHint: true } })),
+        expect.objectContaining({
+          name: 'preview_macrocycle',
+          annotations: { readOnlyHint: true },
+          inputSchema: expect.objectContaining({
+            type: 'object',
+            properties: expect.objectContaining({
+              newCycle: expect.any(Object),
+              changes: expect.any(Object),
+            }),
+            additionalProperties: false,
+          }),
+        }),
+        expect.objectContaining({
+          name: 'apply_planning_preview',
+          annotations: expect.objectContaining({ readOnlyHint: false, idempotentHint: true }),
+        }),
         expect.objectContaining({
           name: 'import_training_session',
           annotations: expect.objectContaining({ readOnlyHint: false }),
@@ -120,6 +141,182 @@ describe('MCP webview dispatcher', () => {
       ]);
       expect(readSnapshot).not.toHaveBeenCalled();
     }
+  });
+
+  it('previews, confirms once and reads a new cycle with references to new competitions and slots', async () => {
+    let snapshot: Snapshot = { revision: 0, workspace: { cycles: [], templates: [] } };
+    const planningPreviews = new PlanningPreviewStore();
+    const savePlanningCandidate = vi.fn<McpReaders['savePlanningCandidate']>(
+      async ({ cycle }, expectedRevision, signal, authorize) => {
+        authorize();
+        signal.throwIfAborted();
+        expect(expectedRevision).toBe(snapshot.revision);
+        snapshot.workspace.cycles.push(cycle);
+        return ++snapshot.revision;
+      },
+    );
+    const call = async (
+      name: string,
+      args: object,
+      mode: McpAccessMode = 'readWrite',
+      share = false,
+    ) =>
+      message(
+        await rpc(
+          'tools/call',
+          { name, arguments: args },
+          mode,
+          1,
+          {
+            readSnapshot: async () => structuredClone(snapshot),
+            planningPreviews,
+            savePlanningCandidate,
+          },
+          share,
+        ),
+      ).result;
+    const preview = (await call('preview_macrocycle', planningFixture)).structuredContent;
+    expect(preview.errors).toEqual([]);
+    expect(preview).toMatchObject({
+      macrocycle: { startDate: '2027-01-04', endDate: '2027-03-03' },
+      expectedRevision: 0,
+      impact: { requiresSchedulePreview: true, affectedSessions: 0 },
+      specialPeriods: [
+        {
+          trainingPolicy: 'reduced',
+          durationPercent: 70,
+          retainedSlotIds: [preview.references.slots[0].id],
+        },
+        { trainingPolicy: 'suspended', durationPercent: null, retainedSlotIds: null },
+      ],
+    });
+    expect(preview.macrocycle.mainCompetitionId).toBe(preview.references.competitions[1].id);
+    expect(JSON.stringify(preview)).not.toContain('Hallenmakrozyklus');
+    expect(snapshot.workspace.cycles).toEqual([]);
+    const apply = { previewId: preview.previewId, expectedRevision: 0, confirmed: true };
+    expect((await call('apply_planning_preview', apply, 'read')).isError).toBe(true);
+    expect((await call('apply_planning_preview', apply, 'readWrite', true)).isError).toBe(true);
+    const [saved, retried] = await Promise.all([
+      call('apply_planning_preview', apply),
+      call('apply_planning_preview', apply),
+    ]);
+    expect(saved.structuredContent).toEqual(retried.structuredContent);
+    expect(saved.structuredContent).toMatchObject({
+      macrocycleId: preview.macrocycle.id,
+      revision: 1,
+      counts: { macrocycles: 1, competitions: 2, trainingSlots: 2, specialPeriods: 2 },
+    });
+    expect(savePlanningCandidate).toHaveBeenCalledTimes(1);
+    const macrocycleId = preview.macrocycle.id;
+    const first = (await call('list_training_slots', { macrocycleId, limit: 1 }, 'read'))
+      .structuredContent;
+    expect(first).toMatchObject({
+      total: 2,
+      nextOffset: 1,
+      items: [
+        { id: preview.references.slots[0].id, weekday: 2, startTime: '18:00', defaultDuration: 90 },
+      ],
+    });
+    expect(first.items[0]).not.toHaveProperty('name');
+    const second = (
+      await call('list_training_slots', { macrocycleId, offset: first.nextOffset }, 'read', true)
+    ).structuredContent;
+    expect(second).toMatchObject({
+      nextOffset: null,
+      items: [{ name: 'Donnerstagstraining', weekday: 4 }],
+    });
+  });
+
+  it('surfaces period and schedule impacts without exposing saved planning text', async () => {
+    const planningPreviews = new PlanningPreviewStore();
+    let snapshot: Snapshot = { revision: 0, workspace: { cycles: [], templates: [] } };
+    const readSnapshot = async () => structuredClone(snapshot);
+    const call = async (args: object, share = false) =>
+      message(
+        await rpc(
+          'tools/call',
+          { name: 'preview_macrocycle', arguments: args },
+          'read',
+          1,
+          { readSnapshot, planningPreviews },
+          share,
+        ),
+      ).result;
+    const initial = (await call(planningFixture)).structuredContent;
+    const initialDraft = planningPreviews.read(
+      initial.previewId,
+      'macrocycle',
+      0,
+      { mode: 'read', shareArcherNames: false },
+      planningPreviews.epoch,
+    );
+    const cycle = initialDraft.candidate!.cycle;
+    acceptPreview(cycle, generatePreview(cycle));
+    const other = structuredClone(cycle);
+    other.id = 'overlap';
+    snapshot = { revision: 1, workspace: { cycles: [cycle, other], templates: [] } };
+    const changed = {
+      macrocycleId: cycle.id,
+      changes: {
+        endDate: '2027-02-28',
+        slots: { update: [{ id: cycle.slots[0].id, defaultDuration: 80 }] },
+        specialPeriods: {
+          add: [
+            {
+              ref: 'additional',
+              name: 'Vertraulicher Sonderzeitraum',
+              startDate: '2027-02-08',
+              endDate: '2027-02-09',
+              type: 'other',
+              trainingPolicy: 'suspended',
+            },
+          ],
+        },
+      },
+    };
+    const hidden = (await call(changed)).structuredContent;
+    expect(hidden.errors).toEqual([]);
+    expect(hidden.impact).toMatchObject({ requiresSchedulePreview: true, affectedSessions: 8 });
+    expect(hidden.overlappingMacrocycleIds).toEqual(['overlap']);
+    expect(
+      hidden.warnings.some((warning: string) => warning.includes('überlappende Sonderzeiträume')),
+    ).toBe(true);
+    expect(JSON.stringify(hidden)).not.toMatch(
+      /Vertraulicher|Schulferien|Erholung|Dienstagstraining/,
+    );
+    const shared = (await call(changed, true)).structuredContent;
+    expect(
+      shared.warnings.some((warning: string) => warning.includes('Vertraulicher Sonderzeitraum')),
+    ).toBe(true);
+    expect(cycle.endDate).toBe('2027-03-03');
+    expect(cycle.slots[0].defaultDuration).toBe(90);
+
+    const invalid = (
+      await call({
+        macrocycleId: cycle.id,
+        changes: { competitions: { update: [{ id: cycle.mainCompetitionId, priority: 'C' }] } },
+      })
+    ).structuredContent;
+    expect(invalid).toMatchObject({
+      previewId: null,
+      errors: [expect.stringContaining('A-Wettkampf')],
+    });
+    const wrongRef = await call({
+      macrocycleId: cycle.id,
+      changes: { mainCompetition: { id: 'foreign' } },
+    });
+    expect(wrongRef.isError).toBe(true);
+    const noChanges = (
+      await call({
+        macrocycleId: cycle.id,
+        changes: {
+          slots: {
+            update: [{ id: cycle.slots[0].id, defaultDuration: 90 }],
+          },
+        },
+      })
+    ).structuredContent;
+    expect(noChanges).toMatchObject({ previewId: null, unchanged: true });
   });
 
   it('finds an open slot, honors holidays, and only shows inactive entries for exact times', async () => {

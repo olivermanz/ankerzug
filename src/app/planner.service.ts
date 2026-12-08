@@ -84,6 +84,11 @@ import {
 import type { IndividualTrainingPdfOptions } from './pdf/individual-training-pdf-options';
 import type { SessionPdfOrientation } from './pdf/session-pdf-orientation';
 import { projectSessionPlan, type SessionPlan } from './session-planning';
+import {
+  PlanningPreviewError,
+  publishPlanningChanges,
+  type PlanningCandidate,
+} from './planning-acceptance';
 @Injectable({ providedIn: 'root' })
 export class PlannerService {
   private readonly access = inject(DataAccessService);
@@ -382,8 +387,10 @@ export class PlannerService {
   }
 
   async saveSessionPlan(plan: SessionPlan, signal: AbortSignal): Promise<Session> {
-    await this.settled();
-    signal.throwIfAborted();
+    do {
+      await this.settled();
+      signal.throwIfAborted();
+    } while (this.writing || this.savedVersion !== this.changeVersion);
     if (!this.ready() || this.revision !== plan.expectedRevision)
       throw new Error('Die Planung wurde geändert. Bitte den Termin erneut prüfen.');
     const workspace = this.workspace();
@@ -404,6 +411,82 @@ export class PlannerService {
     });
     if (validated.length) throw new Error(validated[0]);
     return this.saveSession(cycle, session, previous);
+  }
+
+  async savePlanningCandidate(
+    proposal: PlanningCandidate,
+    expectedRevision: number,
+    signal: AbortSignal,
+    authorize: () => void,
+  ): Promise<number> {
+    try {
+      do {
+        await this.settled();
+        signal.throwIfAborted();
+      } while (this.writing || this.savedVersion !== this.changeVersion);
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new PlanningPreviewError('Die offenen Änderungen konnten nicht gespeichert werden.', {
+        cause: error,
+      });
+    }
+    if (!this.ready() || this.revision !== expectedRevision)
+      throw new PlanningPreviewError(
+        'Die Planung wurde geändert. Bitte eine neue Vorschau erstellen und bestätigen.',
+      );
+    const workspace = this.workspace();
+    const current = workspace.cycles.find(({ id }) => id === proposal.cycle.id);
+    if (proposal.create === Boolean(current))
+      throw new PlanningPreviewError(
+        'Der Makrozyklus wurde geändert. Bitte eine neue Vorschau erstellen.',
+      );
+    const previous = current && structuredClone(current);
+    const candidate = structuredClone({
+      ...workspace,
+      cycles: current
+        ? workspace.cycles.map((cycle) => (cycle === current ? proposal.cycle : cycle))
+        : [...workspace.cycles, proposal.cycle],
+      games: workspace.games?.map((game) => ({
+        ...game,
+        attachments: game.attachments.map(({ bytes: _bytes, ...attachment }) => attachment),
+      })),
+    });
+    sequenceWorkspace(candidate);
+    if (validateWorkspace(candidate).length)
+      throw new PlanningPreviewError(
+        'Die vorgeschlagene Planung ist ungültig. Bitte eine neue Vorschau erstellen.',
+      );
+    const accepted = candidate.cycles.find(({ id }) => id === proposal.cycle.id)!;
+    signal.throwIfAborted();
+    authorize();
+    this.writing = true;
+    this.status.set('saving');
+    this.error.set('');
+    try {
+      const { revision } = await this.access.save({ workspace: candidate, expectedRevision });
+      this.revision = revision;
+      const live = this.workspace();
+      const liveCycle = live.cycles.find(({ id }) => id === accepted.id);
+      if (liveCycle && previous) publishPlanningChanges(liveCycle, previous, accepted);
+      if (proposal.create) live.cycles.push(accepted);
+      // Refresh signal consumers without orphaning an open cycle or session editor.
+      this.workspace.set({ ...live });
+      return revision;
+    } catch (error) {
+      if ((error as AppError)?.code === 'conflict')
+        throw new PlanningPreviewError(
+          'Die Planung wurde geändert. Bitte eine neue Vorschau erstellen und bestätigen.',
+        );
+      throw new PlanningPreviewError(
+        'Die vorgeschlagene Planung konnte nicht gespeichert werden.',
+        { cause: error },
+      );
+    } finally {
+      this.writing = false;
+      this.status.set(this.savedVersion === this.changeVersion ? 'saved' : 'pending');
+      this.finishWaiters();
+      if (this.savedVersion !== this.changeVersion) void this.flush();
+    }
   }
 
   private async saveSession(
