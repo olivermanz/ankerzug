@@ -1,7 +1,7 @@
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Session, Snapshot } from '../models';
-import { validDate } from '../planning';
+import { plannedArrowTotals, sessionProfile, validDate } from '../planning';
 import {
   SESSION_PDF_ORIENTATIONS,
   type SessionPdfOrientation,
@@ -21,7 +21,11 @@ const text = z.string().trim().min(1);
 
 export interface McpSessionTools {
   readSnapshot: () => Promise<Snapshot>;
-  saveSessionPlan: (plan: SessionPlan, signal: AbortSignal) => Promise<Session>;
+  saveSessionPlan: (
+    plan: SessionPlan,
+    signal: AbortSignal,
+    sharePlanningText: boolean,
+  ) => Promise<Session>;
   buildSessionPdf: (
     macrocycleId: string,
     sessionId: string,
@@ -111,6 +115,14 @@ export function registerSessionTools(
         name: text,
         sessionType: identifier,
         plannedDuration: minutes,
+        mesocycleId: identifier
+          .nullable()
+          .optional()
+          .describe('Zugeordneten Mesozyklus per ID wählen. null lässt die Einheit ohne Phase.'),
+        acceptSuggestedProfile: z
+          .boolean()
+          .optional()
+          .describe('Vorschlagsprofil für noch offene Belastungsdimensionen übernehmen.'),
         blocks: z
           .array(
             z.strictObject({
@@ -128,13 +140,16 @@ export function registerSessionTools(
     (plan) =>
       runWrite(() =>
         operation(async () => {
-          const session = await tools.saveSessionPlan(plan, signal);
+          const session = await tools.saveSessionPlan(plan, signal, sharePlanningText);
           return data({
             macrocycleId: plan.macrocycleId,
             sessionId: session.id,
             date: session.date,
             startTime: session.startTime,
             plannedDuration: session.plannedDuration,
+            mesocycleId: session.mesoCycleId,
+            plannedProfile: sessionProfile(session),
+            plannedArrows: plannedArrowTotals(session),
           });
         }),
       ),

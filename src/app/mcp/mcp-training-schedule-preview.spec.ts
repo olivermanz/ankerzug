@@ -17,6 +17,89 @@ function fixtureCycle() {
 }
 
 describe('MCP training schedule preview', () => {
+  it('applies the batch opt-in using the resolved phase and week without carrying the default into unassigned rows', () => {
+    const cycle = fixtureCycle();
+    const vp2 = cycle.mesocycles.find(({ type }) => type === 'VP2')!;
+    cycle.weeks.push({ monday: '2027-02-22', profile: 'RECOVERY' });
+    cycle.planning.phases!.find(({ role }) => role === 'transition')!.profile.volume = 2;
+    const snapshot: Snapshot = { revision: 1, workspace: { cycles: [cycle], templates: [] } };
+    const store = new PlanningPreviewStore();
+    const show = (request: Parameters<typeof previewTrainingSchedule>[1]) =>
+      previewTrainingSchedule(snapshot, request, store, access, store.epoch);
+    const initial = show({ macrocycleId: cycle.id });
+    const target = initial.items.find(({ date }) => date === '2027-02-25')!;
+    const unassigned = initial.items.find(({ date }) => date === '2027-02-23')!;
+    expect(target).toMatchObject({
+      suggestedProfile: { volume: 2, intensity: 2, competitionSpecificity: 5 },
+      plannedProfile: { volume: null, intensity: null, competitionSpecificity: null },
+    });
+    const optedIn = show({
+      previewId: initial.previewId,
+      acceptSuggestedProfile: true,
+      overrides: [
+        { rowId: target.rowId, mesocycleId: vp2.id },
+        { rowId: unassigned.rowId, mesocycleId: null },
+      ],
+    });
+    const suggestion = { volume: 2, intensity: 4, competitionSpecificity: 3 };
+    expect(optedIn.items.find(({ rowId }) => rowId === target.rowId)).toMatchObject({
+      suggestedProfile: suggestion,
+      plannedProfile: suggestion,
+      effectiveMesocycleId: vp2.id,
+    });
+    const open = { volume: null, intensity: null, competitionSpecificity: null };
+    expect(optedIn.items.find(({ rowId }) => rowId === unassigned.rowId)).toMatchObject({
+      suggestedProfile: null,
+      plannedProfile: open,
+      effectiveMesocycleId: null,
+    });
+    const accepted = store.read(optedIn.previewId, 'trainingSchedule', 1, access, store.epoch)
+      .candidate!.cycle;
+    expect(accepted.sessions.find(({ date }) => date === target.date)).toMatchObject({
+      ...suggestion,
+      mesoCycleId: vp2.id,
+      manuallyModified: true,
+    });
+    expect(accepted.sessions.find(({ date }) => date === unassigned.date)).toMatchObject(open);
+    expect(cycle.sessions).toEqual([]);
+  });
+
+  it('preserves stored profile values during default regeneration and fills only open dimensions when opted in', () => {
+    const cycle = fixtureCycle();
+    acceptPreview(cycle, generatePreview(cycle));
+    const target = cycle.sessions.find(({ date }) => date === '2027-02-25')!;
+    target.volume = 4;
+    target.generationBaseline!.volume = 4;
+    cycle.slots.find(({ id }) => id === target.sourceTrainingSlotId)!.startTime = '19:00';
+    const snapshot: Snapshot = { revision: 1, workspace: { cycles: [cycle], templates: [] } };
+    const store = new PlanningPreviewStore();
+    const show = (request: Parameters<typeof previewTrainingSchedule>[1]) =>
+      previewTrainingSchedule(snapshot, request, store, access, store.epoch);
+    const initial = show({ macrocycleId: cycle.id });
+    const initialRow = initial.items.find(({ date }) => date === target.date)!;
+    expect(initialRow).toMatchObject({
+      kind: 'update',
+      plannedProfile: { volume: 4, intensity: null, competitionSpecificity: null },
+    });
+    const optedIn = show({ previewId: initial.previewId, acceptSuggestedProfile: true });
+    const profile = { volume: 4, intensity: 2, competitionSpecificity: 5 };
+    expect(optedIn.items.find(({ rowId }) => rowId === initialRow.rowId)).toMatchObject({
+      plannedProfile: profile,
+    });
+    const accepted = store.read(optedIn.previewId, 'trainingSchedule', 1, access, store.epoch)
+      .candidate!.cycle;
+    const changed = accepted.sessions.find(({ id }) => id === target.id)!;
+    expect(changed).toMatchObject({
+      ...profile,
+      generationBaseline: profile,
+      manuallyModified: false,
+    });
+    expect(protectedSession(accepted, changed)).toBe(false);
+    accepted.slots.find(({ id }) => id === changed.sourceTrainingSlotId)!.startTime = '20:00';
+    const later = applyRegeneration(accepted, regenerationPreview(accepted));
+    expect(later.sessions.find(({ id }) => id === changed.id)).toMatchObject(profile);
+  });
+
   it('keeps edited choices and stable page references and protects a deliberate initial override', async () => {
     const cycle = fixtureCycle();
     const snapshot: Snapshot = { revision: 1, workspace: { cycles: [cycle], templates: [] } };

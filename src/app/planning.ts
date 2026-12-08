@@ -899,6 +899,16 @@ export function sessionArrows(s: Session, actual = false): number | null {
     ? values.reduce<number>((sum, n) => sum + n!, 0)
     : null;
 }
+export function plannedArrowTotals(session: Session): { total: number | null; partial: number } {
+  const total = sessionArrows(session);
+  return {
+    total,
+    partial:
+      total ??
+      session.originalPlan?.partialArrows ??
+      session.contents.reduce((sum, block) => sum + (block.plannedArrowCount ?? 0), 0),
+  };
+}
 export function sessionDuration(s: Session, actual = false): number | null {
   if (!actual) return s.originalPlan?.duration ?? s.plannedDuration;
   if (s.actualDuration !== null) return s.actualDuration;
@@ -956,10 +966,7 @@ export function summarize(sessions: Session[]) {
     plannedArrows: sum(
       planned,
       (s) => sessionArrows(s),
-      (s) =>
-        s.originalPlan
-          ? s.originalPlan.partialArrows
-          : s.contents.reduce((n, b) => n + (b.plannedArrowCount ?? 0), 0),
+      (s) => plannedArrowTotals(s).partial,
     ),
     actualArrows: sum(
       actual,
@@ -1145,20 +1152,36 @@ export function captureOriginalPlan(session: Session): void {
       session.contents.some(
         (b) => b.actualDuration !== null || b.actualArrowCount !== null || b.actualLoad !== null,
       ))
-  )
+  ) {
+    const { total: arrows, partial: partialArrows } = plannedArrowTotals(session);
     session.originalPlan = {
       duration: session.plannedDuration,
-      arrows: sessionArrows(session),
-      partialArrows:
-        session.plannedArrowCount ??
-        session.contents.reduce((n, b) => n + (b.plannedArrowCount ?? 0), 0),
+      arrows,
+      partialArrows,
     };
+  }
 }
 
-function suggestedProfile(c: MacroCycle, phase: MesoCycle, date: string): PhaseProfile {
+export function sessionProfile({
+  volume,
+  intensity,
+  competitionSpecificity,
+}: PhaseProfile): PhaseProfile {
+  return { volume, intensity, competitionSpecificity };
+}
+
+export function fillOpenProfile(existing: PhaseProfile, suggested: PhaseProfile): PhaseProfile {
+  return {
+    volume: existing.volume ?? suggested.volume,
+    intensity: existing.intensity ?? suggested.intensity,
+    competitionSpecificity: existing.competitionSpecificity ?? suggested.competitionSpecificity,
+  };
+}
+
+export function suggestedProfile(c: MacroCycle, phase: MesoCycle, date: string): PhaseProfile {
   const config = normalizePlanning(c.planning);
   const defaults = phaseFor(config, phase.type)?.profile;
-  if (!defaults) throw new Error(`Unbekannte Phase ${phase.type}.`);
+  if (!defaults) throw new Error('Der Phasentyp fehlt in der Planungskonfiguration.');
   const profile = {
     volume: phase.volume ?? defaults.volume,
     intensity: defaults.intensity,

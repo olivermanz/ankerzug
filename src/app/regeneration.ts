@@ -10,6 +10,7 @@ import {
   generatePreview,
   generationBaseline,
   isManualSession,
+  sessionProfile,
   validateCycle,
 } from './planning';
 
@@ -133,7 +134,11 @@ export function regenerationPreview(cycle: MacroCycle): RegenerationPreview {
     let after: Session;
     if (protectedValue) after = scheduling(before, generated);
     else {
-      after = { ...structuredClone(before), ...generationBaseline(generated) };
+      after = {
+        ...structuredClone(before),
+        ...generationBaseline(generated),
+        ...sessionProfile(before),
+      };
       // Retain content IDs unless changing to/from a non-archery default.
       if (before.contents.length === generated.contents.length)
         after.contents = structuredClone(before.contents);

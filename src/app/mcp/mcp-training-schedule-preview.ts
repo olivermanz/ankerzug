@@ -7,10 +7,19 @@ import {
   id,
   type MacroCycle,
   type Occurrence,
+  type PhaseProfile,
   type RegenerationRow,
   type Snapshot,
 } from '../models';
-import { acceptPreview, generatePreview, validDate, validateCycle } from '../planning';
+import {
+  acceptPreview,
+  fillOpenProfile,
+  generatePreview,
+  sessionProfile,
+  suggestedProfile,
+  validDate,
+  validateCycle,
+} from '../planning';
 import { PlanningPreviewError, samePlanValue } from '../planning-acceptance';
 import { applyRegeneration, regenerationChoices, regenerationPreview } from '../regeneration';
 import type { PlanningAccess, PlanningPreviewStore } from './mcp-planning-previews';
@@ -30,6 +39,12 @@ export const trainingSchedulePreviewSchema = z
     macrocycleId: z.string().min(1).optional(),
     previewId: z.uuid().optional(),
     mode: modeSchema.optional(),
+    acceptSuggestedProfile: z
+      .boolean()
+      .optional()
+      .describe(
+        'Offene Belastungsdimensionen ausgewählter neuer oder automatisch geänderter Termine aus dem Vorschlag übernehmen.',
+      ),
     overrides: z.array(rowOverride).min(1).optional(),
     offset: z.int().nonnegative().optional(),
     limit: z.int().min(1).max(100).optional(),
@@ -126,33 +141,67 @@ function collectDecisions(
   return current;
 }
 
-function activeRow(entry: Entry, decision: Decision | undefined) {
+const openProfile: PhaseProfile = { volume: null, intensity: null, competitionSpecificity: null };
+
+function activeRow(
+  entry: Entry,
+  decision: Decision | undefined,
+  profileAt: (mesocycleId: string | null, date: string) => PhaseProfile | null,
+  acceptSuggestedProfile: boolean,
+) {
   if (entry.initial) {
     const occurrence = entry.initial;
+    const mesoCycleId =
+      decision?.mesocycleId !== undefined ? decision.mesocycleId : occurrence.mesoCycleId;
+    const suggested = profileAt(mesoCycleId, occurrence.date);
     return {
       entry,
+      suggested,
       initial: {
         ...occurrence,
         selected: decision?.choice ? decision.choice === 'apply' : occurrence.selected,
         duration: decision?.durationMinutes ?? occurrence.duration,
         sessionType: decision?.sessionType ?? occurrence.sessionType,
-        mesoCycleId:
-          decision?.mesocycleId !== undefined ? decision.mesocycleId : occurrence.mesoCycleId,
+        mesoCycleId,
+        profile: suggested ?? openProfile,
+        applyProfile: !!suggested && acceptSuggestedProfile,
       },
       change: null,
     };
   }
   const change = entry.change;
+  const choice = decision?.choice ?? change.choice;
+  let after =
+    change.after && decision?.mesocycleId !== undefined
+      ? { ...change.after, mesoCycleId: decision.mesocycleId }
+      : change.after;
+  const proposed = choice === 'keep' && change.before ? change.before : after;
+  const suggested = proposed ? profileAt(proposed.mesoCycleId, proposed.date) : null;
+  if (
+    acceptSuggestedProfile &&
+    choice === 'apply' &&
+    change.kind !== 'conflict' &&
+    suggested &&
+    after
+  ) {
+    const profile = fillOpenProfile(after, suggested);
+    after = {
+      ...after,
+      ...profile,
+      generationBaseline: after.generationBaseline && {
+        ...after.generationBaseline,
+        ...profile,
+      },
+    };
+  }
   return {
     entry,
+    suggested,
     initial: null,
     change: {
       ...change,
-      choice: decision?.choice ?? change.choice,
-      after:
-        change.after && decision?.mesocycleId !== undefined
-          ? { ...change.after, mesoCycleId: decision.mesocycleId }
-          : change.after,
+      choice,
+      after,
     },
   };
 }
@@ -163,7 +212,7 @@ function originFromKey(key: string) {
 }
 
 function projectRow(
-  { entry, initial, change }: ReturnType<typeof activeRow>,
+  { entry, initial, change, suggested }: ReturnType<typeof activeRow>,
   slots: ReadonlyMap<string, MacroCycle['slots'][number]>,
   sharePlanningText: boolean,
 ) {
@@ -213,6 +262,18 @@ function projectRow(
     effectiveDate: kept?.date ?? (selected ? date : null),
     effectiveStartTime: kept?.startTime ?? (selected ? startTime : null),
     effectiveSessionType: visibleType(kept?.sessionType ?? (selected ? sessionType : undefined)),
+    suggestedProfile: suggested,
+    plannedProfile: kept
+      ? sessionProfile(kept)
+      : selected
+        ? initial
+          ? initial.applyProfile
+            ? initial.profile
+            : openProfile
+          : after
+            ? sessionProfile(after)
+            : null
+        : null,
     effectiveDurationMinutes: selected
       ? ((choice === 'keep'
           ? before?.plannedDuration
@@ -235,6 +296,7 @@ function projectRow(
             status: before.status,
             sessionType: visibleType(before.sessionType),
             mesocycleId: before.mesoCycleId,
+            plannedProfile: sessionProfile(before),
             ...(sharePlanningText ? { sessionName: before.name } : {}),
           },
         }
@@ -275,8 +337,16 @@ function resolvedSchedule(
   source: Source,
   decisions: Map<string, Decision>,
   access: PlanningAccess,
+  acceptSuggestedProfile: boolean,
 ) {
-  const active = source.rows.map((entry) => activeRow(entry, decisions.get(entry.rowId)));
+  const phases = new Map(cycle.mesocycles.map((phase) => [phase.id, phase]));
+  const profileAt = (phaseId: string | null, date: string) => {
+    const phase = phaseId ? phases.get(phaseId) : undefined;
+    return phase ? suggestedProfile(cycle, phase, date) : null;
+  };
+  const active = source.rows.map((entry) =>
+    activeRow(entry, decisions.get(entry.rowId), profileAt, acceptSuggestedProfile),
+  );
   const slots = new Map(cycle.slots.map((slot) => [slot.id, slot]));
   const rows = active
     .map((row) => projectRow(row, slots, access.shareArcherNames))
@@ -314,6 +384,7 @@ function resolvedSchedule(
     changes,
     view: {
       rows,
+      acceptSuggestedProfile,
       changes: candidate ? changes.counts : null,
       counts: {
         total: rows.length,
@@ -385,7 +456,7 @@ export function previewTrainingSchedule(
       items: rows.slice(offset, end),
     };
   };
-  if (previous && previewId && !request.overrides)
+  if (previous && previewId && !request.overrides && request.acceptSuggestedProfile === undefined)
     return resultPage(previous.state.view, { previewId, expectedRevision: revision });
 
   const source = previous?.state.source ?? sourcePreview(cycle, mode);
@@ -396,7 +467,15 @@ export function previewTrainingSchedule(
     request.overrides ?? [],
     access,
   );
-  const { candidate, changes, view } = resolvedSchedule(cycle, source, decisions, access);
+  const acceptSuggestedProfile =
+    request.acceptSuggestedProfile ?? previous?.state.view.acceptSuggestedProfile ?? false;
+  const { candidate, changes, view } = resolvedSchedule(
+    cycle,
+    source,
+    decisions,
+    access,
+    acceptSuggestedProfile,
+  );
   const draft = {
     action: 'trainingSchedule' as const,
     macrocycleId: cycle.id,
