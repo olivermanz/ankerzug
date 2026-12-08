@@ -649,6 +649,29 @@ installed Windows, macOS and Linux builds for release acceptance. On Linux,
 include the clipboard session types targeted by the distribution, including X11
 and supported Wayland compositors.
 
+### Conversational session creation and PDF
+
+Use an isolated native workspace with a macrocycle and a recurring slot.
+In authenticated **Lesen und Schreiben** mode, ask the connected client to
+plan a session for tomorrow and confirm a proposed date and time. Also try an
+exact time without a slot and check that the client asks before creating a
+manual session. Verify that suspended and excluded occurrences are absent from
+suggestions. Finish the draft with ordered blocks including a break and check
+the appointment, contents and block times in the app after restarting it.
+
+Repeat for the same appointment. Decline replacement and compare the saved
+session. Approve replacement and verify the same appointment ID and status
+with the updated blocks. Change the workspace after the appointment lookup,
+then submit the older revision and verify that the call requests a fresh check.
+Check that read-only access denies the write.
+
+After saving, decline the PDF once, then request it and check that the client
+asks for portrait or landscape before export. With planning-text sharing off,
+verify the export is denied. With it enabled, export both orientations and
+check that each named A4 PDF has the expected page dimensions and saved contents. Open the attachment directly
+from the intended chat client and record whether it exposes the embedded
+resource as a downloadable PDF.
+
 ### macOS MCP validation — 2026-11-28
 
 On Apple Silicon macOS 26.7.3, the native exploration executable passed the

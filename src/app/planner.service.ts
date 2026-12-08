@@ -82,6 +82,8 @@ import {
   reorderIndividualTrainingTasks,
 } from './individual-training/individual-training';
 import type { IndividualTrainingPdfOptions } from './pdf/individual-training-pdf-options';
+import type { SessionPdfOrientation } from './pdf/session-pdf-orientation';
+import { projectSessionPlan, type SessionPlan } from './session-planning';
 @Injectable({ providedIn: 'root' })
 export class PlannerService {
   private readonly access = inject(DataAccessService);
@@ -376,15 +378,52 @@ export class PlannerService {
     if (!this.workspace().cycles.includes(cycle))
       throw new Error('Der Makrozyklus ist nicht mehr verfügbar.');
     const session = createManualSession(cycle, draft);
-    cycle.sessions.push(session);
+    return this.saveSession(cycle, session);
+  }
+
+  async saveSessionPlan(plan: SessionPlan, signal: AbortSignal): Promise<Session> {
+    await this.settled();
+    signal.throwIfAborted();
+    if (!this.ready() || this.revision !== plan.expectedRevision)
+      throw new Error('Die Planung wurde geändert. Bitte den Termin erneut prüfen.');
+    const workspace = this.workspace();
+    const cycle = workspace.cycles.find(({ id }) => id === plan.macrocycleId);
+    if (!cycle) throw new Error('Der Makrozyklus ist nicht mehr verfügbar.');
+    const { session, previous } = projectSessionPlan(
+      cycle,
+      plan,
+      this.sessionTypes(),
+      this.contentCategories(),
+    );
+    const sessions = previous
+      ? cycle.sessions.map((entry) => (entry === previous ? session : entry))
+      : [...cycle.sessions, session];
+    const validated = validateWorkspace({
+      ...workspace,
+      cycles: workspace.cycles.map((entry) => (entry === cycle ? { ...cycle, sessions } : entry)),
+    });
+    if (validated.length) throw new Error(validated[0]);
+    return this.saveSession(cycle, session, previous);
+  }
+
+  private async saveSession(
+    cycle: MacroCycle,
+    session: Session,
+    previous?: Session,
+  ): Promise<Session> {
+    if (previous)
+      cycle.sessions = cycle.sessions.map((entry) => (entry === previous ? session : entry));
+    else cycle.sessions.push(session);
     this.changed();
     const version = this.changeVersion;
     try {
       await this.waitForSave(version);
       return session;
     } catch (error) {
-      cycle.sessions = cycle.sessions.filter((entry) => entry !== session);
-      // The failed addition is still held by the form. Leave other edits pending for retry.
+      cycle.sessions = cycle.sessions.flatMap((entry) =>
+        entry !== session ? [entry] : previous ? [previous] : [],
+      );
+      // Leave other edits pending for retry.
       if (this.changeVersion === version) {
         this.changeVersion = this.savedVersion;
         this.status.set('saved');
@@ -862,45 +901,31 @@ export class PlannerService {
     this.changed();
     await this.settled();
   }
-  async exportSessionPdf(cycle: MacroCycle, session: Session, useGoals = true): Promise<void> {
-    await this.settled();
-    const cycleCopy = structuredClone(cycle);
-    const sessionCopy = structuredClone(session);
-    const { createSessionPdf, sessionPdfFilename, appendSessionAttachments } =
-      await import('./pdf/session-pdf');
-    const document = createSessionPdf(
-      cycleCopy,
-      sessionCopy,
-      structuredClone(this.workspace().games ?? []),
-      useGoals,
-    );
-    await appendSessionAttachments(document, sessionCopy, (content) =>
-      this.contentAttachmentBytes(content),
-    );
-    const bytes = Array.from(new Uint8Array(document.output('arraybuffer')));
-    return this.access.exportSessionPdf(sessionPdfFilename(sessionCopy), bytes);
+  exportSessionPdf(cycle: MacroCycle, session: Session, useGoals = true): Promise<void> {
+    return this.openSessionPdf(cycle, session, useGoals, 'portrait');
   }
-  async exportSessionLandscapePdf(
+  exportSessionLandscapePdf(cycle: MacroCycle, session: Session, useGoals = true): Promise<void> {
+    return this.openSessionPdf(cycle, session, useGoals, 'landscape');
+  }
+  private async openSessionPdf(
     cycle: MacroCycle,
     session: Session,
-    useGoals = true,
+    useGoals: boolean,
+    orientation: SessionPdfOrientation,
   ): Promise<void> {
     await this.settled();
     const cycleCopy = structuredClone(cycle);
     const sessionCopy = structuredClone(session);
-    const { createSessionLandscapePdf, sessionLandscapePdfFilename, appendSessionAttachments } =
-      await import('./pdf/session-pdf');
-    const document = createSessionLandscapePdf(
+    const { buildSessionPdf } = await import('./pdf/session-pdf');
+    const { filename, bytes } = await buildSessionPdf(
       cycleCopy,
       sessionCopy,
       structuredClone(this.workspace().games ?? []),
       useGoals,
+      orientation,
+      (content) => this.contentAttachmentBytes(content),
     );
-    await appendSessionAttachments(document, sessionCopy, (content) =>
-      this.contentAttachmentBytes(content),
-    );
-    const bytes = Array.from(new Uint8Array(document.output('arraybuffer')));
-    return this.access.exportSessionPdf(sessionLandscapePdfFilename(sessionCopy), bytes);
+    return this.access.exportSessionPdf(filename, Array.from(bytes));
   }
   private async packageBytes(packet: {
     cycle?: MacroCycle;

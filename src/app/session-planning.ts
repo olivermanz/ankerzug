@@ -1,0 +1,196 @@
+import { DEFAULT_CATEGORY_CATALOG, type MacroCycle, type Session, type Snapshot } from './models';
+import {
+  acceptPreview,
+  captureOriginalPlan,
+  createManualSession,
+  generatePreview,
+  localDate,
+  newContent,
+} from './planning';
+import { protectedSession } from './regeneration';
+
+export interface SessionAppointmentQuery {
+  from: string;
+  to: string;
+  startTime?: string;
+  macrocycleId?: string;
+}
+
+export interface SessionPlan {
+  macrocycleId: string;
+  expectedRevision: number;
+  date: string;
+  startTime: string;
+  target:
+    | { kind: 'slot'; slotId: string }
+    | { kind: 'manual'; confirmWithoutSlot: true }
+    | { kind: 'existing'; sessionId: string; confirmOverwrite?: true };
+  name: string;
+  sessionType: string;
+  plannedDuration: number;
+  blocks: Array<{
+    category?: string;
+    durationMinutes: number;
+    content: string;
+    material?: string;
+    notes?: string;
+    plannedArrowCount?: number;
+  }>;
+}
+
+function availableSlots(cycle: MacroCycle, from: string, to: string, startTime?: string) {
+  return generatePreview(cycle, false, { from, to }).filter(
+    (row) => row.selected && (startTime === undefined || row.startTime === startTime),
+  );
+}
+
+export function findSessionAppointments(
+  snapshot: Snapshot,
+  { from, to, startTime, macrocycleId }: SessionAppointmentQuery,
+  sharePlanningText: boolean,
+) {
+  const exact = from === to && startTime !== undefined;
+  const cycles = snapshot.workspace.cycles.filter(
+    (cycle) =>
+      (!macrocycleId || cycle.id === macrocycleId) &&
+      ((cycle.startDate <= to && cycle.endDate >= from) ||
+        cycle.sessions.some((session) => session.date >= from && session.date <= to)),
+  );
+  const categories = sharePlanningText
+    ? (snapshot.sessionTypes ?? DEFAULT_CATEGORY_CATALOG)
+    : DEFAULT_CATEGORY_CATALOG;
+  const knownTypes = new Set(categories.map(({ code }) => code));
+  const appointments = cycles.flatMap((cycle) => {
+    const existing = cycle.sessions.filter(
+      (session) =>
+        session.date >= from &&
+        session.date <= to &&
+        (!startTime || startTime === session.startTime) &&
+        (exact || session.status === 'planned'),
+    );
+    return [
+      ...existing.map((session) => ({
+        kind: 'existing' as const,
+        macrocycleId: cycle.id,
+        sessionId: session.id,
+        date: session.date,
+        startTime: session.startTime,
+        plannedDuration: session.plannedDuration,
+        sessionType: knownTypes.has(session.sessionType) ? session.sessionType : undefined,
+        status: session.status,
+        requiresOverwrite: protectedSession(cycle, session),
+        ...(sharePlanningText ? { name: session.name } : {}),
+      })),
+      ...availableSlots(cycle, from, to, startTime)
+        .filter(
+          (row) =>
+            !cycle.sessions.some(
+              (session) => session.date === row.date && session.startTime === row.startTime,
+            ),
+        )
+        .map((row) => ({
+          kind: 'slot' as const,
+          macrocycleId: cycle.id,
+          slotId: row.slotId,
+          date: row.date,
+          startTime: row.startTime,
+          plannedDuration: row.duration,
+          sessionType: knownTypes.has(row.sessionType) ? row.sessionType : undefined,
+          reduced: row.reduced,
+          ...(sharePlanningText ? { name: row.slotName } : {}),
+        })),
+    ];
+  });
+  return {
+    today: localDate(),
+    expectedRevision: snapshot.revision,
+    macrocycles: cycles.map((cycle) => ({
+      macrocycleId: cycle.id,
+      from: cycle.startDate,
+      to: cycle.endDate,
+      ...(sharePlanningText ? { name: cycle.name } : {}),
+    })),
+    sessionTypes: categories
+      .filter(({ scope }) => scope === 'sessionAndContent')
+      .map(({ code, name }) => ({ code, name })),
+    blockTypes: categories.map(({ code, name }) => ({ code, name })),
+    appointments: appointments.sort(
+      (a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime),
+    ),
+  };
+}
+
+export function projectSessionPlan(
+  cycle: MacroCycle,
+  plan: SessionPlan,
+  sessionTypes: readonly string[],
+  contentCategories: readonly string[],
+): { session: Session; previous?: Session } {
+  const { target, date, startTime, name, sessionType, plannedDuration } = plan;
+  const matches = cycle.sessions.filter(
+    (session) => session.date === date && session.startTime === startTime,
+  );
+  const draft = { date, startTime, name, sessionType, plannedDuration };
+  let previous: Session | undefined;
+  let session: Session;
+  if (target.kind === 'existing') {
+    previous = matches.find(({ id }) => id === target.sessionId);
+    if (!previous) throw new Error('Die Trainingseinheit passt nicht mehr zum Termin.');
+    if (protectedSession(cycle, previous) && target.confirmOverwrite !== true)
+      throw new Error('Bitte das Überschreiben der bestehenden Trainingseinheit bestätigen.');
+    if (
+      previous.contents.some(
+        (block) =>
+          block.actualArrowCount !== null ||
+          block.actualDuration !== null ||
+          block.actualLoad !== null,
+      )
+    )
+      throw new Error('Blöcke mit Durchführungsdaten bleiben erhalten.');
+    session = structuredClone(previous);
+    captureOriginalPlan(session);
+  } else {
+    if (matches.length) throw new Error('Am Termin existiert bereits eine Trainingseinheit.');
+    if (date < cycle.startDate || date > cycle.endDate)
+      throw new Error('Der Termin liegt außerhalb des Makrozyklus.');
+    const slots = availableSlots(cycle, date, date, startTime);
+    if (target.kind === 'slot') {
+      const row = slots.find(({ slotId }) => slotId === target.slotId);
+      if (!row) throw new Error('Für den Termin ist dieser Trainingsslot nicht verfügbar.');
+      const projection = { ...cycle, sessions: [], exclusions: [] };
+      acceptPreview(projection, [row]);
+      session = projection.sessions[0];
+    } else {
+      if (slots.length) throw new Error('Für den Termin ist ein Trainingsslot verfügbar.');
+      session = createManualSession(cycle, draft);
+    }
+  }
+
+  if (!name.trim() || !sessionTypes.includes(sessionType))
+    throw new Error('Bitte Name und gültigen Schwerpunkt der Trainingseinheit wählen.');
+  let offset = 0;
+  const contents = plan.blocks.map((block) => {
+    const category = block.category ?? sessionType;
+    if (!contentCategories.includes(category)) throw new Error('Unbekannter Trainingsblocktyp.');
+    const content = {
+      ...newContent(offset, block.durationMinutes, block.content.trim()),
+      category,
+      material: block.material?.trim() ?? '',
+      notes: block.notes?.trim() ?? '',
+      plannedArrowCount: block.plannedArrowCount ?? null,
+    };
+    offset += block.durationMinutes;
+    return content;
+  });
+  if (offset > plannedDuration)
+    throw new Error('Die Gesamtdauer der Trainingsblöcke überschreitet die geplante Dauer.');
+  Object.assign(session, {
+    name: name.trim(),
+    sessionType,
+    plannedDuration,
+    contents,
+    manuallyModified: true,
+    individuallyPlanned: true,
+  });
+  return { session, previous };
+}
