@@ -20,6 +20,8 @@ import type {
   SavePlanningCandidate,
 } from './mcp-planning-previews';
 
+const planningResource = 'ankerzug://domain/trainingsplanung';
+
 export interface McpPreviewTools {
   readSnapshot: () => Promise<Snapshot>;
   planningPreviews: PlanningPreviewStore;
@@ -76,7 +78,7 @@ export function registerPlanningPreviewTools(
       description:
         'Prüft einen neuen Makrozyklus (newCycle) oder gezielte Änderungen (macrocycleId und changes). ' +
         'Neue Wettkämpfe und Slots erhalten ein ref für Verweise im selben Entwurf. Bestehende Einträge per id ändern. ' +
-        'Zeigt Auswirkungen auf vorhandene Termine. Terminänderungen im Anschluss separat vorschlagen und bestätigen.',
+        `Zeigt Auswirkungen auf vorhandene Termine. Terminänderungen im Anschluss separat vorschlagen und bestätigen. Ablauf unter ${planningResource}.`,
       annotations: { readOnlyHint: true },
       inputSchema: macrocyclePreviewSchema,
     },
@@ -138,7 +140,7 @@ export function registerPlanningPreviewTools(
       description:
         'Berechnet die Mesozyklen und die daraus folgenden Zuordnungen gespeicherter Einheiten. ' +
         'Mit previewId weitere Zuordnungen lesen oder gezielte edits nach phaseId vornehmen. ' +
-        'Vorhandene Phasen erst nach einer bewussten Entscheidung mit replacement=replace zum Ersetzen vormerken.',
+        `Vorhandene Phasen erst nach einer bewussten Entscheidung mit replacement=replace zum Ersetzen vormerken. Ablauf unter ${planningResource}.`,
       annotations: { readOnlyHint: true },
       inputSchema: mesocyclePreviewSchema,
     },
@@ -153,7 +155,8 @@ export function registerPlanningPreviewTools(
     {
       description:
         'Vorschau der Trainingstermine für den ganzen Makrozyklus. Zeigt Auswahl, Dauer, Phasen, Gründe und gespeicherte Ausschlüsse. ' +
-        'Mit previewId und nextOffset weiterblättern. Mit overrides nach rowId Entscheidungen für einzelne Termine überarbeiten, alle Konflikte klären und danach die finale Vorschau bestätigen.',
+        'Für die nächste Seite previewId und offset aus nextOffset verwenden. Mit overrides nach rowId Entscheidungen überarbeiten und vor der Zustimmung alle Konflikte klären. ' +
+        `Optional acceptSuggestedProfile für offene Belastungsdimensionen auswählen. Ablauf unter ${planningResource}.`,
       annotations: { readOnlyHint: true },
       inputSchema: trainingSchedulePreviewSchema,
     },
@@ -168,7 +171,8 @@ export function registerPlanningPreviewTools(
     {
       description:
         'Übernimmt die exakt geprüfte Planung. Erst nach ausdrücklicher Bestätigung des Nutzers mit ' +
-        'previewId und expectedRevision der finalen Vorschau aufrufen. Bei abgelaufener oder veralteter Vorschau neu prüfen.',
+        'previewId, expectedRevision und confirmed=true für die finale Vorschau aufrufen. Bei einer verlorenen Antwort denselben bestätigten Aufruf im laufenden Ankerzug wiederholen. ' +
+        `Bei abgelaufener oder veralteter Vorschau neu prüfen und bestätigen. Ablauf unter ${planningResource}.`,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       inputSchema: z.strictObject({
         previewId: z.uuid(),

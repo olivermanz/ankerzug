@@ -21,7 +21,8 @@ export function registerDiagnosticTools(
     helpUri,
     {
       title: 'Fehlerhilfe',
-      description: 'Fehlercodes und Verbindungsprobleme in Ankerzug.',
+      description:
+        'Fehlercodes, MCP-Verbindung und Hilfe bei Planungsvorschauen oder verlorenen Speicherantworten.',
       mimeType: 'text/markdown',
     },
     () => ({ contents: [{ uri: helpUri, mimeType: 'text/markdown', text: errorHelp }] }),

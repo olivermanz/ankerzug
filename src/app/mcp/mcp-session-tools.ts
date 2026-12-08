@@ -75,7 +75,7 @@ export function registerSessionTools(
   server.registerTool(
     'find_training_session_appointments',
     {
-      description: `Liest passende Termine und Trainingsslots im angegebenen Zeitraum (höchstens 31 Tage). Vor dem Anlegen zuerst ${resource} lesen. Unscharfe Angaben wie „morgen“ in einen konkreten Zeitraum auflösen, einen Treffer vorschlagen und die Auswahl bestätigen lassen. Bei einem genauen Termin dasselbe Datum als from und to und die Startzeit angeben. Dann sind auch abgesagte oder verschobene Bestandseinheiten sichtbar.`,
+      description: `Liest passende Termine und Trainingsslots samt Phasenzuordnung, gespeichertem Profil und Profilvorschlag (höchstens 31 Tage). Vor dem Anlegen zuerst ${resource} lesen. Unscharfe Angaben wie „morgen“ in einen konkreten Zeitraum auflösen, einen Termin vorschlagen und die Auswahl bestätigen lassen. Exakt mit demselben Datum als from und to und der Startzeit prüfen. Dann sind auch abgesagte und verschobene Bestandseinheiten sichtbar.`,
       annotations: { readOnlyHint: true },
       inputSchema: z.strictObject({
         from: date,
@@ -96,7 +96,7 @@ export function registerSessionTools(
   server.registerTool(
     'create_training_session',
     {
-      description: `Speichert eine im Dialog fertig geplante Trainingseinheit. Lies ${resource} und prüfe Datum, Startzeit und Ziel mit find_training_session_appointments. Bei fehlendem Slot die manuelle Anlage ausdrücklich bestätigen lassen. Bei requiresOverwrite das Überschreiben der bestehenden Einheit ausdrücklich bestätigen lassen. Erst nach Zustimmung zur Inhaltsplanung aufrufen. Bei erfolgreichem Speichern fragen, ob das didaktische Raster als PDF gewünscht ist.`,
+      description: `Speichert eine im Dialog geplante Trainingseinheit. Lies ${resource} und prüfe Datum, Startzeit und Ziel exakt mit find_training_session_appointments. Lass die manuelle Anlage bei fehlendem Slot und das Überschreiben bei requiresOverwrite ausdrücklich bestätigen. Kläre die Zuordnung und ob offene Profilwerte aus dem Vorschlag übernommen werden sollen. Rufe das Werkzeug nach Zustimmung zum vollständigen Entwurf auf. Biete nach dem Speichern das didaktische Raster als PDF an.`,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
       inputSchema: z.strictObject({
         macrocycleId: identifier,
