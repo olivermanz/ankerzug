@@ -45,6 +45,7 @@
       <div class="calendar-heading">
         <button
           type="button"
+          (mousedown)="focusMonthButton($event)"
           (click)="moveMonth(-1)"
           [disabled]="!canMove(-1)"
           aria-label="Vorheriger Monat"
@@ -54,6 +55,7 @@
         <span aria-live="polite" [id]="popupId + '-month'">{{ monthLabel() }}</span>
         <button
           type="button"
+          (mousedown)="focusMonthButton($event)"
           (click)="moveMonth(1)"
           [disabled]="!canMove(1)"
           aria-label="Nächster Monat"
