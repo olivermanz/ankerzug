@@ -7,16 +7,21 @@ import { ExportsComponent } from './exports/exports.component';
 import { InfoComponent } from './info/info.component';
 import { IndividualTrainingComponent } from './individual-training/individual-training.component';
 import { individualTrainingContent } from './individual-training/individual-training';
+import { McpImportComponent } from './mcp/mcp-import.component';
 import { McpSettingsComponent } from './mcp/mcp-settings.component';
 import { McpService } from './mcp/mcp.service';
 import { DataAccessService } from './data-access.service';
 import {
+  afterNextRender,
   Component,
   ElementRef,
+  effect,
   HostListener,
   inject,
+  Injector,
   OnInit,
   signal,
+  untracked,
   ChangeDetectionStrategy,
   viewChild,
 } from '@angular/core';
@@ -84,6 +89,7 @@ import {
     InfoComponent,
     IndividualTrainingComponent,
     McpSettingsComponent,
+    McpImportComponent,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './app.component.html',
@@ -98,12 +104,20 @@ export class AppComponent implements OnInit {
   }
   readonly gameForms = gameForms;
   readonly planner = inject(PlannerService);
+  private readonly injector = inject(Injector);
+  private readonly exportView = viewChild(ExportsComponent);
   private readonly mcp = inject(McpService);
   private readonly dataAccess = inject(DataAccessService);
   readonly settingsSection = signal<'general' | 'mesocycles' | 'training-types' | 'mcp'>('general');
   protected readonly useGoals = signal<boolean | null>(null);
   protected readonly useGoalsBusy = signal(false);
   protected readonly useGoalsError = signal('');
+
+  protected openImportSkills(): void {
+    this.tab.set('exports');
+    this.selectedSession.set(null);
+    afterNextRender(() => this.exportView()?.focusImportSkills(), { injector: this.injector });
+  }
 
   protected openSettings(): void {
     this.settingsSection.set('general');
@@ -434,6 +448,27 @@ export class AppComponent implements OnInit {
     void this.protectNativeClose();
     void this.loadNativeVersion();
   }
+  private readonly refreshAcceptedPlanning = effect(() => {
+    const accepted = this.planner.planningAccepted();
+    if (!accepted) return;
+    untracked(() => {
+      const cycle = this.cycle();
+      if (cycle?.id !== accepted.macrocycleId) return;
+      this.preview.set(null);
+      this.regeneration.set(null);
+      this.proposal.set(null);
+      this.timeline.set(null);
+      const liveSessions = new Map(cycle.sessions.map((session) => [session.id, session]));
+      const selected = this.selectedSession();
+      if (selected) {
+        const current = liveSessions.get(selected.id) ?? null;
+        this.selectedSession.set(current);
+        if (!current) this.contentPreview.set(null);
+      }
+      for (const id of this.selectedSessions)
+        if (!liveSessions.has(id)) this.selectedSessions.delete(id);
+    });
+  });
   private async loadNativeVersion(): Promise<void> {
     if (!('__TAURI_INTERNALS__' in window)) return;
     try {

@@ -36,7 +36,13 @@ export class McpSettingsComponent {
   protected readonly notice = signal('');
 
   protected edit<K extends keyof McpSettings>(key: K, value: McpSettings[K]): void {
-    this.edits.update((edits) => ({ ...edits, [key]: value }));
+    this.edits.update((edits) => ({
+      ...edits,
+      [key]: value,
+      ...(key === 'authentication' && value === false
+        ? { shareArcherNames: false, shareDiagnostics: false }
+        : {}),
+    }));
     this.error.set('');
     this.notice.set('');
   }
@@ -54,6 +60,13 @@ export class McpSettingsComponent {
       await this.mcp.rotate();
       this.edits.update(({ token: _token, ...edits }) => edits);
       this.notice.set('Neuer MCP-Token gespeichert.');
+    });
+  }
+
+  protected async prepareImportDirectory(): Promise<void> {
+    await this.perform(async () => {
+      await this.mcp.prepareImportDirectory();
+      this.notice.set('MCP-Importordner ist bereit.');
     });
   }
 

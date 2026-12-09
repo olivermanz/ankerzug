@@ -1,10 +1,11 @@
 mod bridge;
 mod http;
+mod imports;
 mod settings;
 
 use bridge::{Bridge, Request, Response};
 use serde::Serialize;
-use settings::{Settings, new_token};
+use settings::{AccessMode, Settings, new_token};
 use std::{
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
@@ -44,9 +45,11 @@ struct Running {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Status {
     settings: Settings,
     endpoint: Option<String>,
+    import_directory: Option<PathBuf>,
     error: Option<String>,
 }
 
@@ -86,7 +89,9 @@ impl Mcp {
                 listener.error = None;
             }
             Err(error) => {
-                listener.error = Some(format!("MCP konnte Port {PORT} nicht öffnen. {error}"));
+                listener.error = Some(format!(
+                    "[MCP_PORT_BIND_FAILED] MCP konnte Port {PORT} nicht öffnen. {error}"
+                ));
             }
         }
     }
@@ -100,14 +105,32 @@ impl Mcp {
     }
 
     fn status(&self, listener: &Listener) -> Status {
+        let settings = self.shared.settings.read().unwrap().clone();
         Status {
-            settings: self.shared.settings.read().unwrap().clone(),
+            import_directory: (settings.enabled
+                && matches!(settings.effective_mode(), AccessMode::ReadWrite))
+            .then(|| self.import_directory()),
+            settings,
             endpoint: listener
                 .running
                 .as_ref()
                 .map(|_| format!("http://localhost:{PORT}/mcp")),
             error: listener.error.clone(),
         }
+    }
+
+    fn import_directory(&self) -> PathBuf {
+        self.path.with_file_name("mcp-import")
+    }
+
+    fn prepare_import_directory(&self) -> Result<PathBuf, String> {
+        let settings = self.shared.settings.read().unwrap();
+        if !settings.enabled || !matches!(settings.effective_mode(), AccessMode::ReadWrite) {
+            return Err("Für MCP-Importe sind Schreibzugriff und ein Token erforderlich.".into());
+        }
+        let path = self.import_directory();
+        imports::prepare_directory(&path)?;
+        Ok(path)
     }
 
     fn persist(&self, settings: Settings) -> Result<(), String> {
@@ -160,6 +183,10 @@ pub(crate) async fn mcp_save(
 ) -> Result<Status, String> {
     require_main(&webview)?;
     let mut listener = state.listener.lock().await;
+    if !settings.authentication {
+        settings.share_archer_names = false;
+        settings.share_diagnostics = false;
+    }
     if settings.token.is_empty() {
         let current = state.shared.settings.read().unwrap();
         if settings.enabled && !current.enabled && current.token.is_empty() {
@@ -213,4 +240,55 @@ pub(crate) fn mcp_reply(
     require_main(&webview)?;
     state.shared.bridge.reply(&id, response);
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn mcp_prepare_import_directory(
+    webview: Webview,
+    state: State<'_, Mcp>,
+) -> Result<(), String> {
+    require_main(&webview)?;
+    state.prepare_import_directory().map(|_| ())
+}
+
+#[tauri::command]
+pub(crate) async fn mcp_read_session_import(
+    webview: Webview,
+    state: State<'_, Mcp>,
+    filename: String,
+) -> Result<crate::plan_exchange::TemplatePackage, String> {
+    require_main(&webview)?;
+    let directory = state.prepare_import_directory()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let contents = imports::read(
+            &directory,
+            &filename,
+            ".vorlagen.json",
+            crate::games::PACKAGE_LIMIT,
+        )?;
+        crate::plan_exchange::parse_template_package(&contents).map_err(|error| error.message)
+    })
+    .await
+    .map_err(|_| "Das Vorlagen-Paket konnte nicht gelesen werden.".to_owned())?
+}
+
+#[tauri::command]
+pub(crate) async fn mcp_read_game_import(
+    webview: Webview,
+    state: State<'_, Mcp>,
+    filename: String,
+) -> Result<crate::games::GamePackage, String> {
+    require_main(&webview)?;
+    let directory = state.prepare_import_directory()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let contents = imports::read(
+            &directory,
+            &filename,
+            ".spiele.json",
+            crate::games::PACKAGE_LIMIT,
+        )?;
+        crate::games::parse_package(&contents).map_err(|error| error.message)
+    })
+    .await
+    .map_err(|_| "Das Spiele-Paket konnte nicht gelesen werden.".to_owned())?
 }

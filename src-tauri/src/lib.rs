@@ -235,6 +235,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             help::open_help,
             mcp::mcp_attach,
+            mcp::mcp_prepare_import_directory,
+            mcp::mcp_read_session_import,
+            mcp::mcp_read_game_import,
             mcp::mcp_save,
             mcp::mcp_rotate,
             mcp::mcp_copy,
@@ -262,7 +265,8 @@ pub fn run() {
             plan_exchange::validate_macrocycle_package,
             plan_exchange::read_macrocycle_package,
             plan_exchange::read_template_package,
-            plan_exchange::export_plan_file
+            plan_exchange::export_plan_file,
+            plan_exchange::save_import_skill
         ])
         .build(tauri::generate_context!())
         .expect("Ankerzug konnte nicht gestartet werden")

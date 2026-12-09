@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import fixture from '../../fixtures/workspace-v2.json';
 import { Workspace } from './models';
+import { DiagnosticsService } from './diagnostics.service';
 import { DataAccessService, TAURI_INVOKER } from './data-access.service';
 
 const mocks = { invoke: vi.fn() };
@@ -17,6 +18,27 @@ describe('typed IPC commands', () => {
   function access(): DataAccessService {
     return TestBed.inject(DataAccessService);
   }
+
+  it('retains only bounded, allowlisted diagnostic metadata and preserves the local error', async () => {
+    const data = access();
+    const diagnostics = TestBed.inject(DiagnosticsService);
+    const sensitive = { code: 'invalidInput', message: '/private/trainer/abgelehnt.json' };
+    mocks.invoke.mockRejectedValueOnce(sensitive);
+    await expect(data.readTemplatePackage()).rejects.toBe(sensitive);
+    mocks.invoke.mockRejectedValueOnce('private token');
+    await expect(data.call('mcp_save')).rejects.toMatchObject({ message: 'private token' });
+    expect(diagnostics.recent(25)).toEqual([
+      { timestamp: expect.any(String), operation: 'template-package-read', code: 'invalidInput' },
+    ]);
+
+    for (let index = 0; index < 25; index++) {
+      diagnostics.recordFailure('workspace-save', { code: 'arbitrary sensitive code' });
+    }
+    expect(diagnostics.recent(30)).toHaveLength(25);
+    expect(diagnostics.recent(1)).toEqual([
+      { timestamp: expect.any(String), operation: 'workspace-save', code: 'operationFailed' },
+    ]);
+  });
 
   it('opens the fixed help destination without accepting a URL', async () => {
     mocks.invoke.mockResolvedValueOnce(undefined);
@@ -61,6 +83,15 @@ describe('typed IPC commands', () => {
       bytes: [65],
     });
   });
+  it.each(['templates', 'games'] as const)(
+    'saves the bundled %s skill without supplying a path or bytes',
+    async (skill) => {
+      mocks.invoke.mockResolvedValueOnce(null);
+      await expect(access().saveImportSkill(skill)).resolves.toBeNull();
+      expect(mocks.invoke).toHaveBeenLastCalledWith('save_import_skill', { skill });
+    },
+  );
+
   it('saves the calling viewer document only on request, without accepting paths or bytes', async () => {
     const dataAccess = access();
     mocks.invoke.mockResolvedValueOnce(null);

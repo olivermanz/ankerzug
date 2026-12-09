@@ -2,6 +2,7 @@ import { validateContentAttachment } from './attachments/content-attachment';
 import { BackupCounts, Game, GameAttachment, Snapshot } from './models';
 import {
   GameImportPreview,
+  GamePackage,
   newGame,
   gamePackage,
   gameImportPreview,
@@ -21,6 +22,12 @@ import {
   projectedImport,
   macroCyclePackage,
 } from './exports/exchange';
+import {
+  previewSessionImport,
+  projectSessionImport,
+  type SessionImportMode,
+  type SessionImportPreview,
+} from './exports/session-import';
 import { calendarPlan, csvPlan, markdownPlan, exportFilename } from './exports/readable';
 import { computed, inject, Injectable, signal } from '@angular/core';
 import {
@@ -75,6 +82,14 @@ import {
   reorderIndividualTrainingTasks,
 } from './individual-training/individual-training';
 import type { IndividualTrainingPdfOptions } from './pdf/individual-training-pdf-options';
+import type { SessionPdfOrientation } from './pdf/session-pdf-orientation';
+import { projectSessionPlan, type SessionPlan } from './session-planning';
+import { phaseAssignmentPreview, projectPhaseAssignments } from './phase-assignment';
+import {
+  PlanningPreviewError,
+  publishPlanningChanges,
+  type PlanningCandidate,
+} from './planning-acceptance';
 @Injectable({ providedIn: 'root' })
 export class PlannerService {
   private readonly access = inject(DataAccessService);
@@ -109,6 +124,8 @@ export class PlannerService {
     'loading',
   );
   readonly error = signal('');
+  private readonly acceptedPlanningCycle = signal<{ macrocycleId: string } | null>(null);
+  readonly planningAccepted = this.acceptedPlanningCycle.asReadonly();
   revision = 0;
   private changeVersion = 0;
   private savedVersion = 0;
@@ -200,40 +217,12 @@ export class PlannerService {
   proposal(cycle: MacroCycle): MesoCycle[] {
     return phaseProposal(cycle);
   }
-  phaseAssignmentPreview(cycle: MacroCycle, phases: MesoCycle[]) {
-    const retainedIds = new Set([
-      ...cycle.sessions
-        .filter((s) => s.manuallyModified && s.mesoCycleId)
-        .map((s) => s.mesoCycleId),
-      ...cycle.goals.filter((g) => g.scope === 'mesocycle').map((g) => g.reference),
-    ]);
-    const retained = cycle.mesocycles.filter(
-      (m) => retainedIds.has(m.id) && !phases.some((p) => p.id === m.id),
-    );
-    const next = [...phases, ...retained];
-    return {
-      phases: next,
-      retained,
-      assignments: cycle.sessions.map((s) => {
-        const matches = next.filter((m) => s.date >= m.startDate && s.date <= m.endDate);
-        return {
-          session: s,
-          previous: s.mesoCycleId,
-          next: s.manuallyModified ? s.mesoCycleId : matches.length === 1 ? matches[0].id : null,
-          retained: s.manuallyModified,
-        };
-      }),
-    };
-  }
+  readonly phaseAssignmentPreview = phaseAssignmentPreview;
   acceptPhases(cycle: MacroCycle, phases: MesoCycle[], replace = false): void {
     if (cycle.mesocycles.length && !replace)
       throw new Error('Vorhandene Phasen nur nach bewusster Bestätigung ersetzen.');
     const preview = this.phaseAssignmentPreview(cycle, phases);
-    const errors = validateCycle({
-      ...cycle,
-      mesocycles: preview.phases,
-      sessions: preview.assignments.map((a) => ({ ...a.session, mesoCycleId: a.next })),
-    });
+    const errors = validateCycle(projectPhaseAssignments(cycle, preview));
     if (errors.length) throw new Error(errors[0]);
     cycle.mesocycles = preview.phases;
     for (const assignment of preview.assignments) assignment.session.mesoCycleId = assignment.next;
@@ -369,15 +358,141 @@ export class PlannerService {
     if (!this.workspace().cycles.includes(cycle))
       throw new Error('Der Makrozyklus ist nicht mehr verfügbar.');
     const session = createManualSession(cycle, draft);
-    cycle.sessions.push(session);
+    return this.saveSession(cycle, session);
+  }
+
+  async saveSessionPlan(
+    plan: SessionPlan,
+    signal: AbortSignal,
+    sharePlanningText = false,
+    authorize = () => {},
+  ): Promise<Session> {
+    await this.settlePlanningWrites(signal);
+    if (!this.ready() || this.revision !== plan.expectedRevision)
+      throw new Error('Die Planung wurde geändert. Bitte den Termin erneut prüfen.');
+    const workspace = this.workspace();
+    const cycle = workspace.cycles.find(({ id }) => id === plan.macrocycleId);
+    if (!cycle) throw new Error('Der Makrozyklus ist nicht mehr verfügbar.');
+    const { session, previous } = projectSessionPlan(
+      cycle,
+      plan,
+      this.sessionTypes(),
+      this.contentCategories(),
+      sharePlanningText,
+    );
+    const sessions = previous
+      ? cycle.sessions.map((entry) => (entry === previous ? session : entry))
+      : [...cycle.sessions, session];
+    await this.savePlanningCandidate(
+      { cycle: { ...cycle, sessions }, create: false },
+      plan.expectedRevision,
+      signal,
+      authorize,
+    );
+    return session;
+  }
+
+  private async settlePlanningWrites(signal: AbortSignal): Promise<void> {
+    try {
+      do {
+        await this.settled();
+        signal.throwIfAborted();
+      } while (this.writing || this.savedVersion !== this.changeVersion);
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new PlanningPreviewError('Die offenen Änderungen konnten nicht gespeichert werden.', {
+        cause: error,
+      });
+    }
+  }
+
+  async savePlanningCandidate(
+    proposal: PlanningCandidate,
+    expectedRevision: number,
+    signal: AbortSignal,
+    authorize: () => void,
+  ): Promise<number> {
+    await this.settlePlanningWrites(signal);
+    while (this.writing || this.savedVersion !== this.changeVersion)
+      await this.settlePlanningWrites(signal);
+    if (!this.ready() || this.revision !== expectedRevision)
+      throw new PlanningPreviewError(
+        'Die Planung wurde geändert. Bitte eine neue Vorschau erstellen und bestätigen.',
+      );
+    const workspace = this.workspace();
+    const current = workspace.cycles.find(({ id }) => id === proposal.cycle.id);
+    if (proposal.create === Boolean(current))
+      throw new PlanningPreviewError(
+        'Der Makrozyklus wurde geändert. Bitte eine neue Vorschau erstellen.',
+      );
+    const previous = current && structuredClone(current);
+    const candidate = structuredClone({
+      ...workspace,
+      cycles: current
+        ? workspace.cycles.map((cycle) => (cycle === current ? proposal.cycle : cycle))
+        : [...workspace.cycles, proposal.cycle],
+      games: workspace.games?.map((game) => ({
+        ...game,
+        attachments: game.attachments.map(({ bytes: _bytes, ...attachment }) => attachment),
+      })),
+    });
+    sequenceWorkspace(candidate);
+    if (validateWorkspace(candidate).length)
+      throw new PlanningPreviewError(
+        'Die vorgeschlagene Planung ist ungültig. Bitte eine neue Vorschau erstellen.',
+      );
+    const accepted = candidate.cycles.find(({ id }) => id === proposal.cycle.id)!;
+    signal.throwIfAborted();
+    authorize();
+    this.writing = true;
+    this.status.set('saving');
+    this.error.set('');
+    try {
+      const { revision } = await this.access.save({ workspace: candidate, expectedRevision });
+      this.revision = revision;
+      const live = this.workspace();
+      const liveCycle = live.cycles.find(({ id }) => id === accepted.id);
+      if (liveCycle && previous) publishPlanningChanges(liveCycle, previous, accepted);
+      if (proposal.create) live.cycles.push(accepted);
+      // Refresh signal consumers without orphaning an open cycle or session editor.
+      this.workspace.set({ ...live });
+      this.acceptedPlanningCycle.set({ macrocycleId: accepted.id });
+      return revision;
+    } catch (error) {
+      if ((error as AppError)?.code === 'conflict')
+        throw new PlanningPreviewError(
+          'Die Planung wurde geändert. Bitte eine neue Vorschau erstellen und bestätigen.',
+        );
+      throw new PlanningPreviewError(
+        'Die vorgeschlagene Planung konnte nicht gespeichert werden.',
+        { cause: error },
+      );
+    } finally {
+      this.writing = false;
+      this.status.set(this.savedVersion === this.changeVersion ? 'saved' : 'pending');
+      this.finishWaiters();
+      if (this.savedVersion !== this.changeVersion) void this.flush();
+    }
+  }
+
+  private async saveSession(
+    cycle: MacroCycle,
+    session: Session,
+    previous?: Session,
+  ): Promise<Session> {
+    if (previous)
+      cycle.sessions = cycle.sessions.map((entry) => (entry === previous ? session : entry));
+    else cycle.sessions.push(session);
     this.changed();
     const version = this.changeVersion;
     try {
       await this.waitForSave(version);
       return session;
     } catch (error) {
-      cycle.sessions = cycle.sessions.filter((entry) => entry !== session);
-      // The failed addition is still held by the form. Leave other edits pending for retry.
+      cycle.sessions = cycle.sessions.flatMap((entry) =>
+        entry !== session ? [entry] : previous ? [previous] : [],
+      );
+      // Leave other edits pending for retry.
       if (this.changeVersion === version) {
         this.changeVersion = this.savedVersion;
         this.status.set('saved');
@@ -831,7 +946,13 @@ export class PlannerService {
   async previewGameImport(): Promise<GameImportPreview | null> {
     await this.settled();
     const packet = await this.access.readGamePackage();
-    if (!packet) return null;
+    return packet ? this.prepareGameImport(packet) : null;
+  }
+  async previewMcpGameImport(filename: string): Promise<GameImportPreview> {
+    await this.settled();
+    return this.prepareGameImport(await this.access.readMcpGamePackage(filename));
+  }
+  private async prepareGameImport(packet: GamePackage): Promise<GameImportPreview> {
     await this.pdfValidator.validate(packet.games);
     return gameImportPreview(this.workspace(), packet);
   }
@@ -849,45 +970,31 @@ export class PlannerService {
     this.changed();
     await this.settled();
   }
-  async exportSessionPdf(cycle: MacroCycle, session: Session, useGoals = true): Promise<void> {
-    await this.settled();
-    const cycleCopy = structuredClone(cycle);
-    const sessionCopy = structuredClone(session);
-    const { createSessionPdf, sessionPdfFilename, appendSessionAttachments } =
-      await import('./pdf/session-pdf');
-    const document = createSessionPdf(
-      cycleCopy,
-      sessionCopy,
-      structuredClone(this.workspace().games ?? []),
-      useGoals,
-    );
-    await appendSessionAttachments(document, sessionCopy, (content) =>
-      this.contentAttachmentBytes(content),
-    );
-    const bytes = Array.from(new Uint8Array(document.output('arraybuffer')));
-    return this.access.exportSessionPdf(sessionPdfFilename(sessionCopy), bytes);
+  exportSessionPdf(cycle: MacroCycle, session: Session, useGoals = true): Promise<void> {
+    return this.openSessionPdf(cycle, session, useGoals, 'portrait');
   }
-  async exportSessionLandscapePdf(
+  exportSessionLandscapePdf(cycle: MacroCycle, session: Session, useGoals = true): Promise<void> {
+    return this.openSessionPdf(cycle, session, useGoals, 'landscape');
+  }
+  private async openSessionPdf(
     cycle: MacroCycle,
     session: Session,
-    useGoals = true,
+    useGoals: boolean,
+    orientation: SessionPdfOrientation,
   ): Promise<void> {
     await this.settled();
     const cycleCopy = structuredClone(cycle);
     const sessionCopy = structuredClone(session);
-    const { createSessionLandscapePdf, sessionLandscapePdfFilename, appendSessionAttachments } =
-      await import('./pdf/session-pdf');
-    const document = createSessionLandscapePdf(
+    const { buildSessionPdf } = await import('./pdf/session-pdf');
+    const { filename, bytes } = await buildSessionPdf(
       cycleCopy,
       sessionCopy,
       structuredClone(this.workspace().games ?? []),
       useGoals,
+      orientation,
+      (content) => this.contentAttachmentBytes(content),
     );
-    await appendSessionAttachments(document, sessionCopy, (content) =>
-      this.contentAttachmentBytes(content),
-    );
-    const bytes = Array.from(new Uint8Array(document.output('arraybuffer')));
-    return this.access.exportSessionPdf(sessionLandscapePdfFilename(sessionCopy), bytes);
+    return this.access.exportSessionPdf(filename, Array.from(bytes));
   }
   private async packageBytes(packet: {
     cycle?: MacroCycle;
@@ -941,6 +1048,36 @@ export class PlannerService {
         delete attachment.bytes;
       }
     }
+  }
+
+  async previewMcpSessionImport(
+    filename: string,
+    macrocycleId: string,
+    sessionId: string,
+  ): Promise<SessionImportPreview> {
+    await this.settled();
+    const packet = await this.access.readMcpSessionPackage(filename);
+    await this.validatePackageAttachments({
+      cycles: [],
+      templates: packet.templates,
+      games: packet.games,
+    });
+    return previewSessionImport(this.workspace(), packet, { macrocycleId, sessionId });
+  }
+
+  async importIntoSession(preview: SessionImportPreview, mode: SessionImportMode): Promise<void> {
+    await this.settled();
+    const workspace = this.workspace();
+    const projected = projectSessionImport(workspace, preview, mode);
+    const target = workspace.cycles
+      .find(({ id }) => id === preview.macrocycleId)
+      ?.sessions.find(({ id }) => id === preview.sessionId);
+    if (!target) throw new Error('Zieleinheit im Makrozyklus nicht gefunden.');
+    this.stageImportedBytes(projected.workspace);
+    Object.assign(target, projected.target);
+    if (preview.games) workspace.games = projected.workspace.games;
+    this.changed();
+    await this.settled();
   }
 
   async previewTemplateImport(): Promise<TemplateImportPreview | null> {

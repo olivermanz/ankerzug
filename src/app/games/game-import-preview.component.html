@@ -1,0 +1,20 @@
+<section class="panel" aria-label="Spielimport-Vorschau">
+  <h2>Spielimport prüfen</h2>
+  <p>{{ preview().games.length }} Spiele werden als unabhängige Kopien ergänzt.</p>
+  @for (game of preview().games; track game.id; let i = $index) {
+    <p>
+      <strong>{{ game.name }}</strong> · {{ gameForms(game) }} ·
+      {{ game.attachments.length }} PDF-Anhänge
+      @if (preview().collisions[i].sameName) {
+        <span> · Name bereits vorhanden</span>
+      }
+      @if (preview().collisions[i].sameId) {
+        <span> · Kennung bereits vorhanden, neue Kennungen werden vergeben</span>
+      }
+    </p>
+  }
+  <button class="primary" (click)="accepted.emit()" [disabled]="busy()">
+    Spiele importieren bestätigen
+  </button>
+  <button (click)="cancelled.emit()" [disabled]="busy()">Import abbrechen</button>
+</section>

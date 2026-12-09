@@ -17,6 +17,33 @@
       @if (!status.settings.authentication) {
         <p class="mcp-warning" role="alert">Ihr MCP Endpunkt ist ungeschützt</p>
       }
+      <details>
+        <summary>Trainingsplanung im Chat</summary>
+        <p>
+          Aktiviere MCP und speichere die Einstellungen. Verbinde deinen MCP-Client mit dem
+          angezeigten Endpunkt. Hinterlege den API-Token in der Konfiguration des Clients. Für das
+          Speichern wähle <strong>Lesen und Schreiben</strong>
+          mit Token-Authentifizierung.
+        </p>
+        <p>
+          Lass zuerst die Planungseingaben für den Makrozyklus, dann die Mesozyklen und danach die
+          Trainingstermine vorschlagen. Prüfe und bestätige jede Stufe einzeln. Für eine einzelne
+          Trainingseinheit prüft der Chat Termin, Phase und Belastungsprofil vor dem Speichern.
+        </p>
+        <p>
+          Nach einem Neustart prüfe den gespeicherten Stand im Chat oder in Ankerzug, falls eine
+          Speicherantwort ausgeblieben ist. Die ausführliche Anleitung steht im Chat unter
+          <code>ankerzug://domain/trainingsplanung</code>.
+        </p>
+      </details>
+      @if (status.importDirectory; as directory) {
+        <p>
+          MCP-Importordner <code>{{ directory }}</code>
+        </p>
+        <button type="button" (click)="prepareImportDirectory()" [disabled]="busy()">
+          Importordner vorbereiten
+        </button>
+      }
       <form (ngSubmit)="save(settings)">
         <div class="form-grid">
           <label class="mcp-check">
@@ -65,6 +92,37 @@
             Token-Authentifizierung abschalten
           </label>
         </div>
+        <label class="mcp-check">
+          <input
+            type="checkbox"
+            name="shareArcherNames"
+            aria-describedby="mcp-name-sharing-description"
+            [ngModel]="settings.shareArcherNames && settings.authentication"
+            (ngModelChange)="edit('shareArcherNames', $event)"
+            [disabled]="busy() || !settings.authentication"
+          />
+          Schützennamen und Planungstexte für MCP freigeben
+        </label>
+        <p id="mcp-name-sharing-description">
+          Schützennamen sind personenbezogene Daten. Nach dem Speichern können MCP-Clients mit
+          gültigem Token Namen und Freitexte abrufen und weiterverarbeiten. Zum Widerrufen die
+          Freigabe abwählen und speichern.
+        </p>
+        <label class="mcp-check">
+          <input
+            type="checkbox"
+            name="shareDiagnostics"
+            aria-describedby="mcp-diagnostics-description"
+            [ngModel]="settings.shareDiagnostics && settings.authentication"
+            (ngModelChange)="edit('shareDiagnostics', $event)"
+            [disabled]="busy() || !settings.authentication"
+          />
+          Fehlerdiagnosen für MCP freigeben
+        </label>
+        <p id="mcp-diagnostics-description">
+          Nach dem Speichern können Clients mit gültigem Token ausgewählte Fehler aus diesem
+          App-Fenster abrufen. Die Diagnose enthält Zeit, Vorgang, Fehlercode und App-Version.
+        </p>
         <div class="actions">
           <button type="submit" class="primary" [disabled]="busy()">
             MCP-Einstellungen speichern

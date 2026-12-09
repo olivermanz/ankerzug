@@ -19,6 +19,10 @@ pub(crate) struct Settings {
     pub(super) enabled: bool,
     pub(super) mode: AccessMode,
     pub(super) authentication: bool,
+    #[serde(default)]
+    pub(super) share_archer_names: bool,
+    #[serde(default)]
+    pub(super) share_diagnostics: bool,
     pub(super) token: String,
 }
 
@@ -28,12 +32,30 @@ impl Default for Settings {
             enabled: false,
             mode: AccessMode::Read,
             authentication: true,
+            share_archer_names: false,
+            share_diagnostics: false,
             token: String::new(),
         }
     }
 }
 
 impl Settings {
+    pub(super) fn effective_mode(&self) -> AccessMode {
+        if self.authentication {
+            self.mode
+        } else {
+            AccessMode::Read
+        }
+    }
+
+    pub(super) fn may_share_archer_names(&self) -> bool {
+        self.authentication && self.share_archer_names
+    }
+
+    pub(super) fn may_share_diagnostics(&self) -> bool {
+        self.authentication && self.share_diagnostics
+    }
+
     pub(super) fn load(path: &Path) -> io::Result<Self> {
         let file = match File::open(path) {
             Ok(file) => file,
@@ -97,19 +119,35 @@ mod tests {
         let mut settings = Settings::load(&path).unwrap();
         assert!(!settings.enabled);
         assert!(settings.authentication);
+        assert!(!settings.may_share_archer_names());
+        assert!(!settings.may_share_diagnostics());
         assert!(matches!(settings.mode, AccessMode::Read));
         settings.enabled = true;
         assert!(settings.validate().is_err());
         settings.token = new_token().unwrap();
+        settings.share_archer_names = true;
+        settings.share_diagnostics = true;
         assert_eq!(settings.token.len(), 64);
         settings.validate().unwrap();
         settings.save(&path).unwrap();
         let loaded = Settings::load(&path).unwrap();
         assert!(loaded.enabled);
+        assert!(loaded.may_share_archer_names());
+        assert!(loaded.may_share_diagnostics());
         assert_eq!(loaded.token, settings.token);
         settings.token = new_token().unwrap();
         assert_ne!(loaded.token, settings.token);
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap().token, settings.token);
+    }
+
+    #[test]
+    fn older_settings_require_explicit_sharing_consent() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"enabled":true,"mode":"readWrite","authentication":true,"token":"old-token"}"#,
+        )
+        .unwrap();
+        assert!(!settings.may_share_archer_names());
+        assert!(!settings.may_share_diagnostics());
     }
 }

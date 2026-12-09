@@ -734,8 +734,8 @@ dataVersion: 2, templates: Template[] }`, with at least one complete template.
 Users export one template or all current templates independently of a macrocycle.
 Rust strictly validates package versions, template/block IDs, values and enums.
 `read_template_package` opens a native file picker; `export_plan_file` accepts
-format `templates` and validates the same package before saving. Both reuse the
-existing 20 MB limit, scoped dialogs, UTF-8 handling and safe file replacement.
+format `templates` and validates the same package before saving. Both use a
+100 MiB limit, scoped dialogs, UTF-8 handling and safe file replacement.
 
 Angular previews template names/counts and identifier collisions, remaps every
 imported template/block ID, and appends independent copies with the existing
@@ -878,18 +878,264 @@ MCP session IDs.
 
 The Angular main window registers a dedicated Tauri channel after loading the
 browser SDK. Rust sends the allowlisted HTTP headers, UTF-8 body, effective
-access mode and a native correlation ID. The Angular dispatcher reconstructs the
-web-standard request without making a network call. It registers only the
-parameterless read tool `get_version` with the official TypeScript SDK. The
-Angular handler reads the running application's version through Tauri's
-existing app API and returns `{ version }` as structured content. The handler
-checks access using the mode supplied through IPC. The caller cannot supply
+access mode, effective name-sharing permission and a native correlation ID.
+The Angular dispatcher reconstructs the web-standard request without making a
+network call. The official TypeScript SDK registers the parameterless
+`get_version` tool, saved planning queries, preview and acceptance tools,
+session planning and PDF export, import requests and diagnostic reads.
+The version handler reads the running application's version through Tauri's
+existing app API and returns `{ version }` as structured content. Tool handlers
+check access using the mode supplied through IPC. The caller cannot supply
 that mode through HTTP. Internal tests exercise write denial with a handler
 double. The SDK handles protocol validation,
 2025-era initialization and modern per-request discovery. Angular returns the
 finite response and its media type over a typed Tauri command. Rust returns
 503 when the webview is unavailable and 504 after a five-second IPC timeout.
 Pending requests are released on reply, timeout, window detach and shutdown.
+
+The Angular dispatcher also registers three static German Markdown resources
+under `ankerzug://domain/`: `trainingsplanung`, `trainingseinheiten` and
+`belastungsplanung`. The Angular text loader embeds these product reference
+files in the app bundle. Clients can list and read them in either access mode
+through `resources/list` and `resources/read`. The server instructions direct
+clients to read the matching resource first for Ankerzug training questions and
+provide a URI and topic description for each. The resource URIs map to the
+bundled text at build time, with no workspace or filesystem lookup when a client
+reads a resource. Tool discovery also advertises the training-planning URI in the
+version tool description.
+
+The import resources under `ankerzug://import/trainingseinheit/` and
+`ankerzug://import/trainingsspiele/` expose the existing skill instructions
+(`skill`) and portable exchange references (`format`). Two selectable MCP prompts
+include the corresponding resources. The chat converts the supplied source
+document to an Ankerzug JSON package. Angular bundles the same source Markdown
+used to build the standalone skill ZIPs. The desktop application embeds both
+ZIPs in the native executable and saves the selected archive through a native
+dialog in **Export & Import → KI-Import vorbereiten**. The download works
+offline and has no dependency on the workspace or MCP.
+
+### Macrocycle planning previews
+
+The read tools calculate a detached draft from a persisted snapshot. Angular
+uses the saved planning configuration and runs the same domain validation,
+phase assignment, generation and regeneration as the desktop editor. Dates
+use inclusive ISO date-only ranges, times use local `HH:mm` and durations use
+minutes.
+
+- `preview_macrocycle` accepts `newCycle` or `macrocycleId` with `changes`.
+  A new cycle inherits the workspace planning template. The end date is
+  independent of the main competition. Existing competitions, slots and
+  special periods can receive targeted `add` and `update` operations. New
+  entries use local `ref` values and saved entries use IDs. The main
+  competition and retained-slot references resolve within the draft.
+  The response reports overlaps, validation errors and schedule impact on
+  saved sessions. Apply the inputs before previewing any resulting schedule
+  changes. Omitted values remain saved, and the input API has no deletion
+  operation.
+- `preview_mesocycles` starts with `macrocycleId`. It returns phase dates,
+  targets, profile fields, retained phases and paged old and proposed
+  assignments. Continue with `previewId`, using `edits` keyed by `phaseId`
+  to revise dates, types, targets or profile fields and `replacement: "replace"`
+  to approve proposing replacement of saved phases. The shared desktop
+  projection retains manually assigned phases and compatibility goal
+  references. It leaves automatic assignments open for dates with several
+  matching phases and reports gaps and overlaps.
+- `preview_training_schedule` starts with `macrocycleId` and an optional
+  `mode` of `initial` or `regeneration`. It returns whole-preview counts and
+  paged rows with original, proposed and effective values, reason codes,
+  choices and exclusion effects. Continue with `previewId` and use compact
+  `overrides` keyed by `rowId`. Choose among the row's `allowedChoices`
+  (`apply`, `keep` or `remove`) and change its phase, duration or type only
+  when the shared scheduling rules allow it. Resolve conflicts before applying.
+  The projection distinguishes `savedExclusion` from temporary suppression
+  during regeneration and shows `willPersistExclusion` separately. The shared
+  regeneration rules protect manual, cancelled and moved sessions, linked
+  replacements, edited content and legacy references. An explicit
+  `acceptSuggestedProfile` fills open load dimensions on selected new or
+  automatically changed slot sessions using the effective phase and date.
+
+Read further preview pages with `previewId` and set `offset` to the returned
+`nextOffset`, nested under `assignments` for phase previews.
+Ordering, row IDs and counts are stable across pages of the same draft.
+Changing phase or schedule decisions issues a new preview ID and supersedes
+the previous one. Decisions can therefore be spread over several requests
+under the HTTP request limit, with a single final acceptance. The preview
+uses the same planning-text permission as saved queries. It redacts saved
+names, free text and custom codes from results, warnings and conflicts, and
+rejects decisions that require hidden values.
+
+The running Angular main window owns preview state across stateless requests.
+Opaque IDs bind each draft to an action, macrocycle, persisted revision and
+effective read/write and sharing context. Drafts and successful results have
+separate limits of 16 entries and ten-minute expiry windows. Saving MCP
+settings or rotating the credential invalidates this state. A restarted
+application has no remembered previews.
+
+`apply_planning_preview` requires authenticated read-write access and
+`{ previewId, expectedRevision, confirmed: true }` after the trainer
+explicitly confirms the final draft. Angular waits for pending autosaves,
+rechecks the revision and access, validates the detached workspace candidate,
+and saves it with the existing typed, revision-checked `save_workspace`
+transaction. The response includes the committed revision, change counts,
+IDs and affected-record lookup tools. Desktop publication occurs after save
+and preserves newer unrelated edits. A failure leaves the proposal
+unpublished and preserves local pending changes. No database or exchange
+format migration is needed.
+
+Concurrent applies of the same draft share an in-flight save. A successful
+apply consumes the draft and allows an identical retry to return the recorded
+outcome without another workspace change. A stale, superseded or expired
+draft needs a new review. Angular checks the webview's four-second abort
+signal before dispatching `save_workspace` to Tauri. After dispatch, the save
+may commit even if the client disconnects or loses the reply. After a restart
+or if the result is no longer available, verify the saved records with the
+read tools before creating another draft.
+
+### Single-session planning
+
+The conversational workflow uses three tools and the instructions in
+`ankerzug://domain/trainingseinheiten`. `find_training_session_appointments`
+returns exact or date-range candidates from the persisted plan and Angular slot
+generation, with the current workspace revision. Range suggestions omit
+inactive appointments. An exact date and start time also expose inactive
+appointments to support conflict resolution. Slot candidates respect exclusions
+and configured special periods. The result distinguishes `saved`, `suggested`,
+`unassigned` and `ambiguous` phase assignments and exposes candidate phase
+IDs, the stored profile where applicable and a separate suggestion. A saved
+phase takes precedence over date-based candidates. Names and custom types
+follow the saved MCP planning-text permission.
+
+`create_training_session` requires authenticated read-write access. The chat
+collects the draft and asks for confirmation before submitting it. The typed
+target distinguishes a slot occurrence, confirmed manual creation and an existing
+session. Replacing a protected existing plan additionally requires explicit
+overwrite confirmation. The Angular planner waits for outstanding autosaves,
+checks the expected revision and current appointment, then validates and saves
+one workspace change through the same detached, atomic path as preview
+acceptance. The optional `mesocycleId` explicitly assigns a phase from the
+same macrocycle or leaves the session unassigned with `null`.
+`acceptSuggestedProfile` fills only open dimensions using the effective phase
+and the configured week profile. Volume, intensity and competition specificity
+remain independent 1–5 values. Planned arrow counts remain separate. The
+response includes the saved phase, profile and full or partial arrow sum.
+Updating a session retains its identity, appointment and status. Replacing
+blocks with recorded actual data is rejected.
+
+`export_training_session_pdf` requires the existing planning-text sharing
+permission. It renders a saved session, including its existing PDF attachments,
+with the same A4 portrait and landscape layouts and goal-display setting as the
+desktop viewer. The tool requires the selected `orientation` (`portrait` or
+`landscape`). The chat asks for the orientation after PDF consent if the user
+has yet to choose it. The tool returns the file directly as an embedded MCP `application/pdf` resource using
+the existing 20 MiB PDF limit. It also exposes a static MCP Apps component with
+a download button. Supporting hosts save the file through the MCP Apps download
+request. The component receives the existing tool result through the host.
+
+The `import_training_session` tool accepts the filename of a single-template
+`.vorlagen.json` package and the target macrocycle and session IDs. It queues a
+request in the main window only in authenticated read-write mode. The local
+user prepares the `mcp-import` directory under the app data directory from
+**Einstellungen → MCP** and reviews the queued package in Ankerzug. Only the
+local review action reads the file. The filename must be a basename starting
+with an ASCII letter or digit and containing only ASCII letters, digits, dots,
+hyphens and underscores. Rust rejects linked paths outside the import directory
+and uses the native package parser and size limit. No file is deleted.
+
+Angular checks the package and attachments using the existing template import
+logic. On confirmation, the existing template application rules append or
+replace blocks in the selected session while retaining its appointment. The
+import creates no library template. Packaged game dependencies are copied with
+new identifiers as part of the same workspace save. A changed workspace
+invalidates a prepared preview. Requests are held in memory and can be
+cancelled without altering the plan. Authentication off gives MCP read access.
+
+The `import_training_games` tool uses the same queue and import directory. It
+accepts a `.spiele.json` basename and uses the existing native game package
+parser, Angular PDF validation and game import preview. Confirming creates
+independent copies and saves them with their attachments. Cancelling leaves
+the workspace untouched. Only one MCP import request can await review.
+
+The saved planning queries read a fresh persisted business snapshot through the
+existing typed Angular data-access service. Each call filters and projects the
+snapshot in Angular. Both access modes can call these tools without changing
+the plan. Unsaved editor changes are visible after autosave commits them.
+
+| Tool                             | Saved data                                     | Additional filters                |
+| -------------------------------- | ---------------------------------------------- | --------------------------------- |
+| `list_macrocycles`               | Cycle dates and main competition ID            |                                   |
+| `list_mesocycles`                | Phase dates, profile and priorities            | `phaseType`                       |
+| `list_training_sessions`         | Dates, times, status, phase, planned profile, arrow sums, planning flag and blocks | `status`, `sessionType`, `individuallyPlanned`, `search` |
+| `list_training_templates`        | Global template library, durations and blocks  | `sessionType`                    |
+| `list_competitions`              | Dates, priority, location and main marker      | `priority`                        |
+| `list_special_periods`           | Dates, type and training policy                | `type`                            |
+| `list_training_slots`            | Saved recurring slots, including weekday, start, duration, validity and camp restriction | |
+| `list_individual_training_plans` | Archer plan ID, age class and task count        |                                   |
+| `list_individual_training_tasks` | Planned tasks, dates, status and arrows         | `archerPlanId`, `status`          |
+
+All nine accept optional `limit` (25 by default, up to 100) and `offset`.
+Templates follow library order and are shared across macrocycles. Slots require
+`macrocycleId` and follow plan order. The other seven queries accept optional
+`macrocycleId`. Archer plans follow saved order.
+The six dated tools also accept
+inclusive ISO date-only `from` and `to` bounds and `order` (`asc` by default).
+A date range matches session and competition dates and overlaps macrocycle,
+mesocycle, special period and individual task intervals. A task with just one
+date matches on that date. Undated tasks come last and appear only without date
+bounds. Child records identify their owning macrocycle. Individual tasks identify
+their archer plan and use the statuses `open`, `started` and `completed`.
+`create_individual_training_plan` and `create_individual_training_task` append
+one confirmed record to a selected macrocycle or archer plan. Both require
+write access and permission to share planning text. They reuse desktop domain
+validation and the revision-checked workspace save. The responses return IDs
+and the saved revision. Tasks start open and are created independently of group
+sessions. After a lost response, read the saved plan before retrying.
+Session results include the recorded status even for cancellations and moved
+origins. The optional boolean `individuallyPlanned` filters by the stored
+content-planning flag independently of appointment status and block count.
+Use `status: "planned"`, `from: today` and `individuallyPlanned: false` to find
+upcoming sessions that still need content planning. MCP queries expose planned
+data and omit measurements and attachments.
+
+Archer names and user-entered planning text, including template names,
+descriptions and block text, require the
+user to select **Schützennamen und Planungstexte für MCP freigeben** in the main
+window's MCP settings and save. This includes shared free text because copying
+an individual task to a session block can embed a name in ordinary text. The
+projection also withholds user-defined type codes and labels when sharing is off.
+Session full-text search requires sharing and then matches all search terms
+case-insensitively across the session and blocks. Tool arguments and HTTP headers
+cannot grant sharing. Existing settings with no permission field and new
+installations default to sharing off. Turning off authentication clears the
+saved permission and all unauthenticated requests receive the restricted
+projection. Revoking sharing affects subsequent requests, and Rust rejects a
+name-enabled response if sharing was revoked or the request's credential changed
+while the webview handled it. HTTP replies use `Cache-Control: no-store`.
+
+The results include the app's local date as `today`, the total match count,
+`items` and `nextOffset`. Clients can use `today` to resolve relative dates
+and `nextOffset` to fetch more of the current selection. Each page uses the
+snapshot available at the time of its request. Planning results are available
+as structured content and JSON text. A failed storage read yields a tool error.
+
+The bundled German resource `ankerzug://support/fehlerhilfe` explains app error
+codes and MCP connection failures. The server advertises it through MCP
+instructions and resource discovery in both access modes.
+
+The read-only `list_recent_diagnostics` tool returns the running app version and
+selected errors from the main window, newest first. It defaults to 10 events and
+accepts an integer limit between 1 and 25. The main window keeps at most 25 events
+in memory until it closes or reloads. The allowlist covers workspace and backup
+operations, reading exchange packages, and local review and application of MCP
+imports. Each event contains a UTC timestamp, a fixed operation identifier and an
+allowlisted application error code or `operationFailed`. Native messages, paths,
+credentials and plan data are excluded before the event is recorded.
+
+Diagnostic sharing is off by default, including for settings files created
+before the feature. A user can enable **Fehlerdiagnosen für MCP freigeben** under
+**Einstellungen → MCP** and save with token authentication on. Rust checks the
+saved permission and credential before dispatch and again before returning a
+response. Turning off authentication clears the saved permission. The buffer
+operates independently of sharing and has no persistent storage.
 
 MCP is disabled by default, with read mode and token authentication selected.
 The main window starts the listener if the saved preference is enabled. Saving

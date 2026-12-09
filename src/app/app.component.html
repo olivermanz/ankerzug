@@ -114,6 +114,7 @@
         </button>
       </div>
     }
+    <app-mcp-import />
     @if (tab() === 'exports') {
       <app-exports
         [cycle]="cycle() ?? null"
@@ -121,7 +122,7 @@
       ></app-exports>
     }
     @if (tab() === 'games') {
-      <app-games></app-games>
+      <app-games (importSkills)="openImportSkills()" />
     }
     @if (tab() === 'planning-template') {
       <section class="panel planning-template">
@@ -1651,88 +1652,90 @@
               <h2 id="manual-session-title">Trainingseinheit hinzufügen</h2>
               <form novalidate (ngSubmit)="saveManualSession(c, manualDialog)">
                 @let errors = manualFieldErrors();
-                <fieldset class="form-grid" [disabled]="savingManualSession()">
-                  <label class="wide" data-field="name">
-                    Name der Einheit
-                    <input
-                      name="name"
-                      [(ngModel)]="manualDraft.name"
-                      [attr.aria-invalid]="!!errors.name"
-                      [attr.aria-describedby]="errors.name ? 'manual-name-error' : null"
-                      required
-                      autofocus
-                    />
-                    @if (errors.name) {
-                      <span id="manual-name-error" class="error" role="status">{{
-                        errors.name
-                      }}</span>
-                    }
-                  </label>
-                  <app-date-field
-                    data-field="date"
-                    name="date"
-                    label="Datum"
-                    [(ngModel)]="manualDraft.date"
-                    [disabled]="savingManualSession()"
-                    [error]="errors.date"
-                    required
-                  ></app-date-field>
-                  <label data-field="startTime">
-                    Startzeit
-                    <input
-                      type="time"
-                      name="startTime"
-                      [(ngModel)]="manualDraft.startTime"
-                      [attr.aria-invalid]="!!errors.startTime"
-                      [attr.aria-describedby]="errors.startTime ? 'manual-time-error' : null"
-                      required
-                    />
-                    @if (errors.startTime) {
-                      <span id="manual-time-error" class="error" role="status">{{
-                        errors.startTime
-                      }}</span>
-                    }
-                  </label>
-                  <label data-field="plannedDuration">
-                    Geplante Dauer (Minuten)
-                    <input
-                      type="number"
-                      name="plannedDuration"
-                      min="1"
-                      step="1"
-                      [(ngModel)]="manualDraft.plannedDuration"
-                      [attr.aria-invalid]="!!errors.plannedDuration"
-                      [attr.aria-describedby]="
-                        errors.plannedDuration ? 'manual-duration-error' : null
-                      "
-                      required
-                    />
-                    @if (errors.plannedDuration) {
-                      <span id="manual-duration-error" class="error" role="status">{{
-                        errors.plannedDuration
-                      }}</span>
-                    }
-                  </label>
-                  <label data-field="sessionType">
-                    Schwerpunkt
-                    <select
-                      name="sessionType"
-                      [(ngModel)]="manualDraft.sessionType"
-                      [attr.aria-invalid]="!!errors.sessionType"
-                      [attr.aria-describedby]="errors.sessionType ? 'manual-type-error' : null"
-                      required
-                    >
-                      <option [ngValue]="null">Bitte wählen</option>
-                      @for (type of sessionTypes; track type) {
-                        <option [ngValue]="type">{{ sessionTypeLabels[type] }}</option>
+                <fieldset [disabled]="savingManualSession()">
+                  <div class="form-grid">
+                    <label class="wide" data-field="name">
+                      Name der Einheit
+                      <input
+                        name="name"
+                        [(ngModel)]="manualDraft.name"
+                        [attr.aria-invalid]="!!errors.name"
+                        [attr.aria-describedby]="errors.name ? 'manual-name-error' : null"
+                        required
+                        autofocus
+                      />
+                      @if (errors.name) {
+                        <span id="manual-name-error" class="error" role="status">{{
+                          errors.name
+                        }}</span>
                       }
-                    </select>
-                    @if (errors.sessionType) {
-                      <span id="manual-type-error" class="error" role="status">{{
-                        errors.sessionType
-                      }}</span>
-                    }
-                  </label>
+                    </label>
+                    <app-date-field
+                      data-field="date"
+                      name="date"
+                      label="Datum"
+                      [(ngModel)]="manualDraft.date"
+                      [disabled]="savingManualSession()"
+                      [error]="errors.date"
+                      required
+                    ></app-date-field>
+                    <label data-field="startTime">
+                      Startzeit
+                      <input
+                        type="time"
+                        name="startTime"
+                        [(ngModel)]="manualDraft.startTime"
+                        [attr.aria-invalid]="!!errors.startTime"
+                        [attr.aria-describedby]="errors.startTime ? 'manual-time-error' : null"
+                        required
+                      />
+                      @if (errors.startTime) {
+                        <span id="manual-time-error" class="error" role="status">{{
+                          errors.startTime
+                        }}</span>
+                      }
+                    </label>
+                    <label data-field="plannedDuration">
+                      Geplante Dauer (Minuten)
+                      <input
+                        type="number"
+                        name="plannedDuration"
+                        min="1"
+                        step="1"
+                        [(ngModel)]="manualDraft.plannedDuration"
+                        [attr.aria-invalid]="!!errors.plannedDuration"
+                        [attr.aria-describedby]="
+                          errors.plannedDuration ? 'manual-duration-error' : null
+                        "
+                        required
+                      />
+                      @if (errors.plannedDuration) {
+                        <span id="manual-duration-error" class="error" role="status">{{
+                          errors.plannedDuration
+                        }}</span>
+                      }
+                    </label>
+                    <label data-field="sessionType">
+                      Schwerpunkt
+                      <select
+                        name="sessionType"
+                        [(ngModel)]="manualDraft.sessionType"
+                        [attr.aria-invalid]="!!errors.sessionType"
+                        [attr.aria-describedby]="errors.sessionType ? 'manual-type-error' : null"
+                        required
+                      >
+                        <option [ngValue]="null">Bitte wählen</option>
+                        @for (type of sessionTypes; track type) {
+                          <option [ngValue]="type">{{ sessionTypeLabels[type] }}</option>
+                        }
+                      </select>
+                      @if (errors.sessionType) {
+                        <span id="manual-type-error" class="error" role="status">{{
+                          errors.sessionType
+                        }}</span>
+                      }
+                    </label>
+                  </div>
                 </fieldset>
                 <div aria-live="polite">
                   @for (warning of manualSessionWarnings(c, manualDraft.date); track $index) {

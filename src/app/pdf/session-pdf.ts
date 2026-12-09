@@ -3,6 +3,7 @@ import { jsPDF } from 'jspdf';
 import { Content, Game, MacroCycle, Session } from '../models';
 import { loadPdfPages } from './pdf-viewer';
 import { NOTO_SANS } from './noto-sans';
+import type { SessionPdfOrientation } from './session-pdf-orientation';
 
 const MARGIN = 13;
 const BOTTOM = 280;
@@ -25,6 +26,22 @@ export function sessionPdfFilename(session: Session): string {
     .slice(0, 80)
     .replace(/[. ]+$/, '');
   return `Ankerzug-${session.date}-${name || 'Trainingseinheit'}.pdf`;
+}
+
+export async function buildSessionPdf(
+  cycle: MacroCycle,
+  session: Session,
+  games: Game[],
+  useGoals: boolean,
+  orientation: SessionPdfOrientation,
+  readAttachment: (content: Content) => Promise<number[]>,
+): Promise<{ filename: string; bytes: Uint8Array<ArrayBuffer> }> {
+  const landscape = orientation === 'landscape';
+  const render = landscape ? createSessionLandscapePdf : createSessionPdf;
+  const filename = landscape ? sessionLandscapePdfFilename(session) : sessionPdfFilename(session);
+  const document = render(cycle, session, games, useGoals);
+  await appendSessionAttachments(document, session, readAttachment);
+  return { filename, bytes: new Uint8Array(document.output('arraybuffer')) };
 }
 
 export function sessionLandscapePdfFilename(session: Session): string {

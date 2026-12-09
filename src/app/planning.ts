@@ -28,12 +28,19 @@ import {
   MacroCycle,
   MesoCycle,
   Occurrence,
+  ScheduleReasonCode,
   Session,
   SessionType,
   Template,
   Workspace,
 } from './models';
 const DAY = 86400000;
+const phaseSessionTypes = new Map<PhaseType, SessionType>([
+  ['VP1', 'ET'],
+  ['VP2', 'KNT'],
+  ['WP', 'BAT'],
+  ['UWV', 'ZPT'],
+]);
 export function validDate(date: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '0001-01-01') return false;
   const time = Date.parse(date + 'T00:00:00Z');
@@ -226,17 +233,22 @@ export function phaseProposal(cycle: MacroCycle): MesoCycle[] {
     if (!peakPhase) throw new Error('Planungskonfiguration benötigt eine Höhepunktphase.');
     let phases = continuation
       ? proposal.filter((p) => p.role === 'work' || p === peakPhase)
-      : proposal.filter((p) => p.role !== 'transition');
+      : proposal.filter((p) => p === peakPhase || p.role !== 'transition');
     if (days < config.shortCycleDays && !continuation)
       phases = phases.filter(
         (p) =>
+          p === peakPhase ||
           p.role !== 'preparation' ||
           p.proposalOrder >
             Math.min(
               ...proposal.filter((x) => x.role === 'preparation').map((x) => x.proposalOrder),
             ),
       );
-    while (phases.length > days) phases.shift();
+    while (phases.length > days)
+      phases.splice(
+        phases.findIndex((p) => p !== peakPhase),
+        1,
+      );
     const omitted = proposal
       .filter((p) => !phases.includes(p) && p.role !== 'transition')
       .map((p) => p.code);
@@ -249,17 +261,22 @@ export function phaseProposal(cycle: MacroCycle): MesoCycle[] {
     );
     const preparation = phases.filter((p) => p !== peakPhase);
     const available = days - peakDays;
-    const totalWeight = preparation.reduce((n, p) => n + p.proposalWeight, 0);
-    const raw = preparation.map(
-      (p) => ((available - preparation.length) * p.proposalWeight) / totalWeight,
-    );
-    const lengths = raw.map((n) => Math.floor(n) + 1);
-    let extra = available - lengths.reduce((a, b) => a + b, 0);
-    const order = raw
-      .map((n, i) => ({ i, fraction: n - Math.floor(n) }))
-      .sort((a, b) => b.fraction - a.fraction || a.i - b.i);
-    for (let i = 0; extra > 0; i++, extra--) lengths[order[i % order.length].i]++;
-    preparation.forEach((phase, i) => append(phase, lengths[i], null, reason));
+    if (preparation.length) {
+      const totalWeight = preparation.reduce((n, p) => n + p.proposalWeight, 0);
+      const raw = preparation.map(
+        (p) => ((available - preparation.length) * p.proposalWeight) / totalWeight,
+      );
+      const lengths = raw.map((n) => Math.floor(n) + 1);
+      let extra = available - lengths.reduce((a, b) => a + b, 0);
+      const order = raw
+        .map((n, i) => ({ i, fraction: n - Math.floor(n) }))
+        .sort((a, b) => b.fraction - a.fraction || a.i - b.i);
+      for (let i = 0; extra > 0; i++, extra--) lengths[order[i % order.length].i]++;
+      preparation.forEach((phase, i) => append(phase, lengths[i], null, reason));
+    } else {
+      // When no configured phase can fill the earlier dates, leave them open.
+      cursor += available;
+    }
     append(peakPhase, peakDays, peak.id, reason);
   }
   const transition = config.phases?.find((p) => p.role === 'transition');
@@ -377,13 +394,20 @@ export function createManualSession(cycle: MacroCycle, draft: ManualSessionDraft
   );
 }
 
-export function generatePreview(cycle: MacroCycle, includeExisting = false): Occurrence[] {
+export function generatePreview(
+  cycle: MacroCycle,
+  includeExisting = false,
+  range?: { from: string; to: string },
+): Occurrence[] {
   const result: Occurrence[] = [];
-  if (validateCycle(cycle).length) throw new Error(validateCycle(cycle)[0]);
+  const errors = validateCycle(cycle);
+  if (errors.length) throw new Error(errors[0]);
   const existing = new Set(
     includeExisting ? [] : [...cycle.sessions.map((s) => s.occurrenceKey), ...cycle.exclusions],
   );
-  for (let day = dayNumber(cycle.startDate); day <= dayNumber(cycle.endDate); day++) {
+  const firstDay = dayNumber(range && range.from > cycle.startDate ? range.from : cycle.startDate);
+  const lastDay = dayNumber(range && range.to < cycle.endDate ? range.to : cycle.endDate);
+  for (let day = firstDay; day <= lastDay; day++) {
     const date = dateAt(day);
     const weekday = new Date(day * DAY).getUTCDay();
     for (const slot of cycle.slots) {
@@ -394,36 +418,48 @@ export function generatePreview(cycle: MacroCycle, includeExisting = false): Occ
       )
         continue;
       const periods = cycle.periods.filter((p) => containsDate(p, date));
-      if (slot.campOnly && !periods.some((p) => p.trainingPolicy === 'camp')) continue;
+      const camp = periods.some((p) => p.trainingPolicy === 'camp');
+      if (slot.campOnly && !camp) continue;
       const key = `${slot.id}@${date}`;
       if (existing.has(key)) continue;
       const phases = cycle.mesocycles.filter((m) => containsDate(m, date));
+      const reducedPeriods = periods.filter((period) => period.trainingPolicy === 'reduced');
+      const duration = Math.max(
+        1,
+        Math.floor(
+          (slot.defaultDuration *
+            Math.min(100, ...reducedPeriods.map((period) => period.durationPercent ?? 100))) /
+            100,
+        ),
+      );
+      const suspended = periods.some((period) => period.trainingPolicy === 'suspended');
+      const filtered = reducedPeriods.some(
+        (period) => period.retainedSlotIds !== null && !period.retainedSlotIds.includes(slot.id),
+      );
+      const ambiguous = phases.length > 1;
+      const sessionType =
+        phases.length === 1
+          ? (phaseSessionTypes.get(phases[0].type) ?? slot.sessionType)
+          : slot.sessionType;
+      const defaultPlan = {
+        duration,
+        sessionType,
+        mesoCycleId: phases.length === 1 ? phases[0].id : null,
+        selected: !suspended && !filtered,
+      };
+      const reasonCodes: ScheduleReasonCode[] = [];
+      if (suspended) reasonCodes.push('periodSuspended');
+      if (filtered) reasonCodes.push('retainedSlotFilter');
+      if (duration < slot.defaultDuration) reasonCodes.push('durationReduction');
+      if (camp) reasonCodes.push('trainingCamp');
+      if (ambiguous) reasonCodes.push('ambiguousMesocycle');
       result.push({
         key,
         slotId: slot.id,
         date,
         startTime: slot.startTime,
-        duration: Math.max(
-          1,
-          Math.floor(
-            (slot.defaultDuration *
-              Math.min(
-                100,
-                ...periods
-                  .filter((p) => p.trainingPolicy === 'reduced' && p.durationPercent !== null)
-                  .map((p) => p.durationPercent!),
-              )) /
-              100,
-          ),
-        ),
-        sessionType:
-          phases.length === 1
-            ? ((
-                { VP1: 'ET', VP2: 'KNT', WP: 'BAT', UWV: 'ZPT' } as Partial<
-                  Record<PhaseType, SessionType>
-                >
-              )[phases[0].type] ?? slot.sessionType)
-            : slot.sessionType,
+        ...defaultPlan,
+        defaultPlan,
         applyProfile: false,
         profile:
           phases.length === 1
@@ -431,17 +467,11 @@ export function generatePreview(cycle: MacroCycle, includeExisting = false): Occ
             : { volume: null, intensity: null, competitionSpecificity: null },
         location: slot.location,
         slotName: slot.name,
-        mesoCycleId: phases.length === 1 ? phases[0].id : null,
-        ambiguous: phases.length > 1,
+        phaseCandidateIds: phases.map(({ id }) => id),
+        ambiguous,
         periods,
-        selected: !periods.some(
-          (p) =>
-            p.trainingPolicy === 'suspended' ||
-            (p.trainingPolicy === 'reduced' &&
-              p.retainedSlotIds !== null &&
-              !p.retainedSlotIds.includes(slot.id)),
-        ),
-        reduced: periods.some((p) => p.trainingPolicy === 'reduced'),
+        reduced: reducedPeriods.length > 0,
+        reasonCodes,
       });
     }
   }
@@ -472,6 +502,11 @@ export function acceptPreview(cycle: MacroCycle, rows: Occurrence[]): void {
     );
     if (row.applyProfile) Object.assign(session, row.profile);
     session.reduced = row.reduced;
+    session.manuallyModified =
+      !row.defaultPlan.selected ||
+      row.duration !== row.defaultPlan.duration ||
+      row.sessionType !== row.defaultPlan.sessionType ||
+      row.mesoCycleId !== row.defaultPlan.mesoCycleId;
     if (!['AT', 'MT', 'M-T'].includes(row.sessionType))
       session.contents.push(newContent(0, 30, 'Aufwärmen und Einschießen'));
     session.generationBaseline = generationBaseline(session);
@@ -864,6 +899,16 @@ export function sessionArrows(s: Session, actual = false): number | null {
     ? values.reduce<number>((sum, n) => sum + n!, 0)
     : null;
 }
+export function plannedArrowTotals(session: Session): { total: number | null; partial: number } {
+  const total = sessionArrows(session);
+  return {
+    total,
+    partial:
+      total ??
+      session.originalPlan?.partialArrows ??
+      session.contents.reduce((sum, block) => sum + (block.plannedArrowCount ?? 0), 0),
+  };
+}
 export function sessionDuration(s: Session, actual = false): number | null {
   if (!actual) return s.originalPlan?.duration ?? s.plannedDuration;
   if (s.actualDuration !== null) return s.actualDuration;
@@ -921,10 +966,7 @@ export function summarize(sessions: Session[]) {
     plannedArrows: sum(
       planned,
       (s) => sessionArrows(s),
-      (s) =>
-        s.originalPlan
-          ? s.originalPlan.partialArrows
-          : s.contents.reduce((n, b) => n + (b.plannedArrowCount ?? 0), 0),
+      (s) => plannedArrowTotals(s).partial,
     ),
     actualArrows: sum(
       actual,
@@ -1110,20 +1152,36 @@ export function captureOriginalPlan(session: Session): void {
       session.contents.some(
         (b) => b.actualDuration !== null || b.actualArrowCount !== null || b.actualLoad !== null,
       ))
-  )
+  ) {
+    const { total: arrows, partial: partialArrows } = plannedArrowTotals(session);
     session.originalPlan = {
       duration: session.plannedDuration,
-      arrows: sessionArrows(session),
-      partialArrows:
-        session.plannedArrowCount ??
-        session.contents.reduce((n, b) => n + (b.plannedArrowCount ?? 0), 0),
+      arrows,
+      partialArrows,
     };
+  }
 }
 
-function suggestedProfile(c: MacroCycle, phase: MesoCycle, date: string): PhaseProfile {
+export function sessionProfile({
+  volume,
+  intensity,
+  competitionSpecificity,
+}: PhaseProfile): PhaseProfile {
+  return { volume, intensity, competitionSpecificity };
+}
+
+export function fillOpenProfile(existing: PhaseProfile, suggested: PhaseProfile): PhaseProfile {
+  return {
+    volume: existing.volume ?? suggested.volume,
+    intensity: existing.intensity ?? suggested.intensity,
+    competitionSpecificity: existing.competitionSpecificity ?? suggested.competitionSpecificity,
+  };
+}
+
+export function suggestedProfile(c: MacroCycle, phase: MesoCycle, date: string): PhaseProfile {
   const config = normalizePlanning(c.planning);
   const defaults = phaseFor(config, phase.type)?.profile;
-  if (!defaults) throw new Error(`Unbekannte Phase ${phase.type}.`);
+  if (!defaults) throw new Error('Der Phasentyp fehlt in der Planungskonfiguration.');
   const profile = {
     volume: phase.volume ?? defaults.volume,
     intensity: defaults.intensity,

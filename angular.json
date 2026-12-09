@@ -13,6 +13,7 @@
             "tsConfig": "tsconfig.app.json",
             "index": "src/index.html",
             "styles": ["src/styles.css"],
+            "loader": { ".md": "text" },
             "outputPath": "dist/ankerzug",
             "externalDependencies": ["canvg", "html2canvas", "dompurify"],
             "assets": [

@@ -1,11 +1,26 @@
 import { createMcpHandler, McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import type { DiagnosticEvent } from '../diagnostics.service';
+import { diagnosticInstructions, registerDiagnosticTools } from './mcp-diagnostics';
+import {
+  domainDiscoveryHint,
+  domainInstructions,
+  registerDomainResources,
+} from './mcp-domain-resources';
+import { importInstructions, registerImportResources } from './mcp-import-resources';
+import { registerImportTools, type McpImportRequest } from './mcp-import-tools';
+import { registerIndividualTrainingTools } from './mcp-individual-training-tools';
+import { registerPlanningTools } from './mcp-planning-tools';
+import { registerPlanningPreviewTools, type McpPreviewTools } from './mcp-preview-tools';
+import { registerSessionTools, type McpSessionTools } from './mcp-session-tools';
 
 export type McpAccessMode = 'read' | 'readWrite';
 
 export interface McpRequest {
   id: string;
   mode: McpAccessMode;
+  shareArcherNames: boolean;
+  shareDiagnostics: boolean;
   headers: Record<string, string>;
   body: string;
 }
@@ -14,6 +29,12 @@ export interface McpResponse {
   status: number;
   contentType: string | null;
   body: string;
+}
+
+export interface McpReaders extends McpSessionTools, McpPreviewTools {
+  readAppVersion: () => Promise<string>;
+  readRecentDiagnostics: (limit: number) => DiagnosticEvent[];
+  requestImport: (request: McpImportRequest) => void;
 }
 
 export async function runMcpTool(
@@ -30,12 +51,18 @@ export async function runMcpTool(
   return run();
 }
 
-function createServer(mode: McpAccessMode, readAppVersion: () => Promise<string>): McpServer {
-  const server = new McpServer({ name: 'ankerzug-mcp-poc', version: '1.0.0' });
+function createServer(request: McpRequest, readers: McpReaders, signal: AbortSignal): McpServer {
+  const { mode, shareArcherNames } = request;
+  const server = new McpServer(
+    { name: 'ankerzug-mcp-poc', version: '1.0.0' },
+    { instructions: [domainInstructions, importInstructions, diagnosticInstructions].join('\n') },
+  );
+  registerDomainResources(server);
+  registerImportResources(server);
   server.registerTool(
     'get_version',
     {
-      description: 'Returns the version of the running Ankerzug desktop application.',
+      description: `Liest die Version der laufenden Ankerzug-Desktop-App. ${domainDiscoveryHint}`,
       annotations: { readOnlyHint: true },
       inputSchema: z.strictObject({}),
       outputSchema: z.strictObject({ version: z.string() }),
@@ -43,19 +70,47 @@ function createServer(mode: McpAccessMode, readAppVersion: () => Promise<string>
     () =>
       runMcpTool(mode, 'read', async () => ({
         content: [],
-        structuredContent: { version: await readAppVersion() },
+        structuredContent: { version: await readers.readAppVersion() },
       })),
+  );
+  registerPlanningTools(server, readers.readSnapshot, shareArcherNames === true, (run) =>
+    runMcpTool(mode, 'read', run),
+  );
+  registerPlanningPreviewTools(
+    server,
+    readers,
+    { mode, shareArcherNames: shareArcherNames === true },
+    (run) => runMcpTool(mode, 'write', run),
+    signal,
+  );
+  registerImportTools(server, readers.requestImport, (run) => runMcpTool(mode, 'write', run));
+  registerSessionTools(
+    server,
+    readers,
+    shareArcherNames === true,
+    (run) => runMcpTool(mode, 'write', run),
+    signal,
+  );
+  registerIndividualTrainingTools(
+    server,
+    readers,
+    shareArcherNames === true,
+    (run) => runMcpTool(mode, 'write', run),
+    signal,
+  );
+  registerDiagnosticTools(
+    server,
+    request.shareDiagnostics === true,
+    readers.readAppVersion,
+    readers.readRecentDiagnostics,
   );
   return server;
 }
 
-export async function dispatchMcp(
-  request: McpRequest,
-  readAppVersion: () => Promise<string>,
-): Promise<McpResponse> {
-  // Rust authenticates the caller and selects the access mode for each request.
-  const transport = createMcpHandler(() => createServer(request.mode, readAppVersion));
+export async function dispatchMcp(request: McpRequest, readers: McpReaders): Promise<McpResponse> {
+  // Rust supplies the access mode and saved sharing permissions.
   const controller = new AbortController();
+  const transport = createMcpHandler(() => createServer(request, readers, controller.signal));
   const timer = setTimeout(() => controller.abort(), 4_000);
   try {
     const response = await transport.fetch(

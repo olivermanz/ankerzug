@@ -7,6 +7,7 @@ import compatibilityBackup from '../../fixtures/workspace-v2.json';
 import { newGame, workspaceBlocks } from './games/games';
 import { timelinePreview } from './timeline';
 import { Backup, SaveInput, Snapshot } from './models';
+import type { SessionPlan } from './session-planning';
 const valid = () => {
   const c = newCycle();
   c.name = 'Saison';
@@ -43,6 +44,171 @@ describe('serialized autosave', () => {
   afterEach(() => {
     vi.useRealTimers();
     TestBed.resetTestingModule();
+  });
+
+  it('checks revision and cancellation after settling desktop edits, before saving a detached planning proposal', async () => {
+    const cycle = service.workspace().cycles[0];
+    const proposal = {
+      cycle: { ...structuredClone(cycle), name: 'Verbindlicher Entwurf' },
+      create: false,
+    };
+    const authorize = vi.fn();
+    const abort = new AbortController();
+    cycle.name = 'Desktop-Änderung';
+    service.changed();
+    await expect(
+      service.savePlanningCandidate(proposal, 1, abort.signal, authorize),
+    ).rejects.toThrow('geändert');
+    expect(access.save).toHaveBeenCalledTimes(1);
+    expect(access.save.mock.lastCall![0].workspace.cycles[0].name).toBe('Desktop-Änderung');
+    abort.abort();
+    await expect(
+      service.savePlanningCandidate(proposal, 2, abort.signal, authorize),
+    ).rejects.toThrow();
+    expect(access.save).toHaveBeenCalledTimes(1);
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
+  it('publishes the accepted fields while retaining object identity, replaced desktop workspace and legacy references', async () => {
+    service.workspace.set(structuredClone((compatibilityBackup as Backup).workspace));
+    const [cycle] = service.workspace().cycles;
+    const firstSession = cycle.sessions[0];
+    const proposal = {
+      cycle: { ...structuredClone(cycle), name: 'Verbindlicher Entwurf' },
+      create: false,
+    };
+    let finish!: () => void;
+    let writing!: () => void;
+    const writeStarted = new Promise<void>((resolve) => (writing = resolve));
+    access.save.mockImplementationOnce(
+      (input: SaveInput) =>
+        new Promise<Snapshot>((resolve) => {
+          finish = () => resolve({ revision: 2, workspace: input.workspace });
+          writing();
+        }),
+    );
+    const signal = new AbortController().signal;
+    const applying = service.savePlanningCandidate(proposal, 1, signal, () => undefined);
+    await writeStarted;
+    expect(cycle.name).not.toBe(proposal.cycle.name);
+    const unrelated = valid();
+    service.workspace.set({ ...service.workspace(), cycles: [cycle, unrelated] });
+    service.changed();
+    finish();
+    await expect(applying).resolves.toBe(2);
+    await service.settled();
+    expect(service.revision).toBe(3);
+    expect(service.workspace().cycles).toEqual([proposal.cycle, unrelated]);
+    expect(service.workspace().cycles[0]).toBe(cycle);
+    expect(service.workspace().cycles[0].sessions[0]).toBe(firstSession);
+    expect(access.save.mock.calls[0][0].workspace.cycles).toEqual([proposal.cycle]);
+    expect(access.save.mock.calls[1][0].workspace.cycles).toEqual([proposal.cycle, unrelated]);
+  });
+
+  it('never sends a rejected planning candidate through unrelated desktop autosave', async () => {
+    const [cycle] = service.workspace().cycles;
+    const proposal = {
+      cycle: { ...structuredClone(cycle), name: 'Nicht gespeichert' },
+      create: false,
+    };
+    let reject!: () => void;
+    let writing!: () => void;
+    const writeStarted = new Promise<void>((resolve) => (writing = resolve));
+    access.save.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = () => fail({ code: 'storage', message: 'A private database path' });
+          writing();
+        }),
+    );
+    const applying = service.savePlanningCandidate(
+      proposal,
+      1,
+      new AbortController().signal,
+      () => undefined,
+    );
+    await writeStarted;
+    cycle.competitions[0].name = 'Desktop-Wettkampf';
+    service.changed();
+    reject();
+    await expect(applying).rejects.toThrow('konnte nicht gespeichert werden');
+    await service.settled();
+    expect(service.revision).toBe(2);
+    expect(access.save.mock.calls[1][0].workspace.cycles[0]).toMatchObject({
+      name: cycle.name,
+      competitions: [{ name: 'Desktop-Wettkampf' }],
+    });
+    expect(cycle.name).not.toBe(proposal.cycle.name);
+  });
+
+  it('retains individual tasks added from MCP and the desktop during the same save', async () => {
+    const [cycle] = service.workspace().cycles;
+    const profile = {
+      id: 'archer',
+      name: 'Klaus',
+      bowClass: 'Blankbogen',
+      ageClass: 'schuetze',
+    } as const;
+    service.saveIndividualTrainingProfile(cycle.id, profile);
+    await service.settled();
+    const plan = cycle.individualPlans![0];
+    const task = {
+      id: 'mcp-task',
+      title: 'Bogengriff',
+      sessionType: 'ET',
+      description: '',
+      startDate: null,
+      endDate: null,
+      arrowCount: 18,
+      status: 'open',
+    } as const;
+    const desktopTask = { ...task, id: 'desktop-task', title: 'Anker' };
+    let finish!: () => void;
+    let writing!: () => void;
+    const writeStarted = new Promise<void>((resolve) => (writing = resolve));
+    access.save.mockImplementationOnce(
+      (input: SaveInput) =>
+        new Promise<Snapshot>((resolve) => {
+          finish = () => resolve({ revision: 3, workspace: input.workspace });
+          writing();
+        }),
+    );
+    const applying = service.savePlanningCandidate(
+      { cycle: { ...cycle, individualPlans: [{ ...plan, tasks: [task] }] }, create: false },
+      2,
+      new AbortController().signal,
+      () => undefined,
+    );
+    await writeStarted;
+    service.saveIndividualTrainingTask(cycle.id, plan.id, desktopTask);
+    finish();
+    await expect(applying).resolves.toBe(3);
+    await service.settled();
+    expect(cycle.individualPlans![0]).toBe(plan);
+    expect(plan.tasks).toEqual([desktopTask, task]);
+    expect(access.save.mock.lastCall![0].workspace.cycles[0].individualPlans[0].tasks).toEqual([
+      desktopTask,
+      task,
+    ]);
+  });
+
+  it('only accepts one of two detached planning candidates at the same revision', async () => {
+    const [cycle] = service.workspace().cycles;
+    const accept = (name: string) =>
+      service.savePlanningCandidate(
+        { cycle: { ...structuredClone(cycle), name }, create: false },
+        1,
+        new AbortController().signal,
+        () => undefined,
+      );
+    const [first, second] = await Promise.allSettled([accept('Bestätigt'), accept('Veraltet')]);
+    expect(first).toEqual({ status: 'fulfilled', value: 2 });
+    expect(second).toMatchObject({
+      status: 'rejected',
+      reason: { message: expect.stringContaining('geändert') },
+    });
+    expect(cycle.name).toBe('Bestätigt');
+    expect(access.save).toHaveBeenCalledTimes(1);
   });
   it('only writes new referenced content PDFs, retries failed saves and reads persisted bytes on demand', async () => {
     const workspace = structuredClone((compatibilityBackup as Backup).workspace);
@@ -103,6 +269,56 @@ describe('serialized autosave', () => {
     expect(access.save.mock.lastCall![0].attachments).toEqual([
       { id: content.attachment!.id, bytes: [3] },
     ]);
+  });
+
+  it('saves a session plan atomically and guards stale, unconfirmed and failed overwrites', async () => {
+    const cycle = service.workspace().cycles[0];
+    const signal = new AbortController().signal;
+    const plan: SessionPlan = {
+      macrocycleId: cycle.id,
+      expectedRevision: 1,
+      date: cycle.startDate,
+      startTime: '19:00',
+      target: { kind: 'manual', confirmWithoutSlot: true },
+      name: 'Technik',
+      sessionType: 'ET',
+      plannedDuration: 60,
+      blocks: [
+        { durationMinutes: 30, content: 'Schussablauf' },
+        { category: 'Pause', durationMinutes: 5, content: 'Pause' },
+        { durationMinutes: 25, content: 'Wiederholung' },
+      ],
+    };
+    const session = await service.saveSessionPlan(plan, signal);
+    expect(session.contents.map(({ startOffsetMinutes }) => startOffsetMinutes)).toEqual([
+      0, 30, 35,
+    ]);
+    expect(access.save).toHaveBeenCalledTimes(1);
+    expect(access.save.mock.lastCall![0].workspace.cycles[0].sessions).toEqual([session]);
+    await expect(service.saveSessionPlan(plan, signal)).rejects.toThrow('erneut prüfen');
+
+    const update: SessionPlan = {
+      ...plan,
+      expectedRevision: 2,
+      name: 'Neuer Plan',
+      target: { kind: 'existing', sessionId: session.id },
+    };
+    await expect(service.saveSessionPlan(update, signal)).rejects.toThrow('Überschreiben');
+    update.target = { kind: 'existing', sessionId: session.id, confirmOverwrite: true };
+    access.save.mockRejectedValueOnce(new Error('Storage unavailable'));
+    await expect(service.saveSessionPlan(update, signal)).rejects.toThrow(
+      'konnte nicht gespeichert werden',
+    );
+    expect(cycle.sessions).toEqual([session]);
+
+    const updated = await service.saveSessionPlan(update, signal);
+    expect(updated).toMatchObject({
+      id: session.id,
+      startTime: session.startTime,
+      status: 'planned',
+      name: 'Neuer Plan',
+    });
+    expect(cycle.sessions).toEqual([updated]);
   });
 
   it('keeps manual schedules independent from slot generation and historical exclusions', async () => {

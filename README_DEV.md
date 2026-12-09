@@ -161,6 +161,28 @@ Its [ZIP package](skills/ankerzug-template-import.zip) includes the instructions
 and a portable copy of the format reference. Keep the bundled reference and ZIP
 in sync when updating the import contract.
 
+## Import a chat-generated package through MCP
+
+A connected chat can find both conversion workflows in the Ankerzug MCP prompts
+and read the skill and format resources. The chat converts the source document
+to Ankerzug JSON. Enable authenticated **Lesen und Schreiben** in
+**Einstellungen → MCP**, save, and choose **Importordner vorbereiten**. Place the
+generated file in the displayed local directory. With a remote chat, download
+and copy the generated file there before asking the chat to submit its basename.
+Use ASCII letters, digits, dots, hyphens and underscores in the filename and
+start with a letter or digit.
+
+- `import_training_session` accepts `filename`, `macrocycleId` and `sessionId`.
+  Use a `.vorlagen.json` package containing exactly one template. In Ankerzug,
+  choose **Paket prüfen**, then append or replace the blocks in the target
+  training session. The template library is unaffected.
+- `import_training_games` accepts `filename` for a `.spiele.json` package.
+  In Ankerzug, choose **Paket prüfen** and confirm the games to add copies to the
+  library.
+
+Both MCP calls request local review. The desktop user confirms the changes.
+The original file remains in the import directory.
+
 ## Export a training session as PDF
 
 Open **Trainingseinheiten**, choose **Öffnen →**, and click **PDF exportieren (A4)**
