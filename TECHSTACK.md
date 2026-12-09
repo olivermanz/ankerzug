@@ -168,6 +168,17 @@ The first MVP provides pnpm scripts for frontend development/builds, Tauri devel
   Floating local date-times preserve the stored HH:mm without inventing a timezone;
   competitions are all-day dates. No account, server or calendar dependency.
 
+## Viewer Sync format v1
+
+- Use one UTF-8 JSON record in one RFC 1952 gzip member per session revision. The
+  [Viewer Sync format](VIEWER_SYNC_FORMAT.md) defines the schema, limits, and
+  interoperable fixtures. Reuse the desktop JSON serialization stack and select
+  the gzip integration during implementation.
+- Use a user-selected folder as the transport boundary. The first end-to-end
+  target is a macOS desktop publisher and a separate read-only iOS viewer through
+  iCloud Drive. The desktop application remains the planning application on all
+  supported desktop platforms.
+
 ## Shared PDF viewer (2026-10-07)
 
 - All PDF exports share one Rust operation that opens a separate Ankerzug PDF

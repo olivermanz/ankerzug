@@ -585,6 +585,12 @@ In the landscape layout, the time column shows each block's clock-time range
 above its duration and cumulative elapsed minutes.
 Unsupported glyphs fail explicitly.
 
+The planned read-only iOS viewer shares the single-session PDF's display
+projection, with attachments omitted. Viewer Sync publishes it after a successful
+local save under the triggers and file contract in [VIEWER_SYNC_FORMAT.md](VIEWER_SYNC_FORMAT.md).
+Rust owns folder access and publication writes. The viewer stores only the latest
+validated revision for each session.
+
 `DataAccessService.exportSessionPdf(filename, bytes)` wraps
 `export_session_pdf({ filename, bytes }) -> void`. Rust validates a safe suggested
 PDF filename and a PDF payload capped at 20 MB, then opens the viewer directly.
