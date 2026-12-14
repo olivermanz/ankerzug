@@ -164,7 +164,7 @@ describe('MCP training schedule preview', () => {
     expect(
       regenerationPreview(accepted).rows.find(({ before }) => before?.id === overridden.id)?.choice,
     ).toBe('unresolved');
-    expect(accepted.sessions[0].sessionType).toBe('AT');
+    expect(accepted.sessions[0].contents).toEqual([]);
     expect(cycle.sessions).toEqual([]);
 
     expect(() => store.read(initial.previewId, 'trainingSchedule', 1, access, store.epoch)).toThrow(
@@ -178,14 +178,13 @@ describe('MCP training schedule preview', () => {
     const edited = cycle.sessions[0];
     const cancelled = cycle.sessions[1];
     const moved = cycle.sessions[2];
-    edited.contents[0].content = 'Vertraulicher Trainerinhalt';
+    edited.notes = 'Vertraulicher Trainerinhalt';
     moved.status = 'moved';
     cancelled.status = 'cancelled';
     const manual = createManualSession(cycle, {
       name: 'Vertraulicher Ersatztermin',
       date: '2027-01-08',
       startTime: '19:30',
-      sessionType: 'ET',
       plannedDuration: 60,
     });
     cycle.sessions.push(manual);

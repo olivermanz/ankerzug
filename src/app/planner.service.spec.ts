@@ -331,7 +331,6 @@ describe('serialized autosave', () => {
       date: occurrence.date,
       startTime: occurrence.startTime,
       plannedDuration: 75,
-      sessionType: 'ET' as const,
     };
     expect(manualSessionDraft(cycle, cycle.endDate).date).toBe(cycle.endDate);
     expect(manualSessionDraft(cycle, '2030-01-01').date).toBe(cycle.startDate);
@@ -752,6 +751,7 @@ describe('revised use cases preserve trainer decisions', () => {
     s.status = 'completed';
     service.sessionChanged(s);
     expect(s.originalPlan).toEqual({ duration: 120, arrows: 180, partialArrows: 180 });
+    service.addContent(s);
     s.contents[0].actualArrowCount = 40;
     s.contents[0].actualDuration = 25;
     service.saveTemplate(s, 'Kopie');

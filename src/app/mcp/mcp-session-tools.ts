@@ -113,7 +113,11 @@ export function registerSessionTools(
           }),
         ]),
         name: text,
-        sessionType: identifier,
+        sessionType: identifier
+          .optional()
+          .describe(
+            'Veraltetes Kompatibilitätsfeld. Trainingsbereiche ergeben sich aus den Blöcken.',
+          ),
         plannedDuration: minutes,
         mesocycleId: identifier
           .nullable()

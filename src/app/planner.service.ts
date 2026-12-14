@@ -49,7 +49,12 @@ import {
   defaultPlanning,
   defaultSessionTypeColors,
   normalizeSessionTypeColors,
-  DEFAULT_CATEGORY_CATALOG,
+  TRAINING_AREAS,
+  SESSION_TYPES,
+  UNIT_TYPES,
+  UNASSIGNED_TRAINING_AREA,
+  UNASSIGNED_TRAINING_COLOR,
+  defaultTrainingAreaColors,
   sessionTypeLabels,
 } from './models';
 import {
@@ -90,34 +95,52 @@ import {
   publishPlanningChanges,
   type PlanningCandidate,
 } from './planning-acceptance';
+import { leadingTrainingAreas, unitTypeGroups } from './training-areas';
+
 @Injectable({ providedIn: 'root' })
 export class PlannerService {
   private readonly access = inject(DataAccessService);
   private readonly pdfValidator = inject(GamePdfValidationService);
-  private readonly categoryCatalog = signal(DEFAULT_CATEGORY_CATALOG);
-  private readonly sessionTypeCatalog = computed(() =>
-    this.categoryCatalog().filter(({ scope }) => scope === 'sessionAndContent'),
-  );
-  readonly sessionTypes = computed(() => this.sessionTypeCatalog().map(({ code }) => code));
-  readonly sessionTypeLabels = computed(() => sessionTypeLabels(this.sessionTypeCatalog()));
-  readonly contentCategories = computed(() => this.categoryCatalog().map(({ code }) => code));
+  readonly trainingAreas = signal(TRAINING_AREAS);
+  readonly unitTypes = signal(UNIT_TYPES);
+  readonly sessionTypes = computed(() => this.unitTypes().map(({ code }) => code));
+  readonly sessionTypeLabels = computed(() => sessionTypeLabels(this.unitTypes()));
+  readonly contentCategories = this.sessionTypes;
+  readonly typeGroups = computed(() => unitTypeGroups(this.trainingAreas(), this.unitTypes()));
   private readonly contentCategoryLabels = computed(() =>
     Object.fromEntries(
-      this.categoryCatalog().map(({ code, name, scope }) => [
-        code,
-        scope === 'sessionAndContent' ? `${code} · ${name}` : name,
-      ]),
+      this.unitTypes().map(({ code, name }) => [code, code === name ? name : `${code} · ${name}`]),
     ),
   );
   contentTypeLabel(category: string): string {
     const labels = this.contentCategoryLabels();
     return Object.hasOwn(labels, category) ? labels[category] : category;
   }
+  leadingAreas(contents: readonly Content[]) {
+    return leadingTrainingAreas(contents, this.trainingAreas(), this.unitTypes());
+  }
+  trainingAreaLabel(id: string | null): string {
+    return this.trainingAreas().find((area) => area.id === id)?.name ?? UNASSIGNED_TRAINING_AREA;
+  }
+  trainingAreaColor(id: string | null): string {
+    if (id === null) return UNASSIGNED_TRAINING_COLOR;
+    return this.workspace().trainingAreaColors?.[id] ?? UNASSIGNED_TRAINING_COLOR;
+  }
+  setTrainingAreaColor(id: string, color: string): void {
+    this.workspace().trainingAreaColors![id] = color;
+    this.changed();
+  }
+  private loadTrainingCatalog(snapshot: Snapshot): void {
+    this.trainingAreas.set(snapshot.trainingAreas ?? TRAINING_AREAS);
+    this.unitTypes.set(snapshot.unitTypes ?? UNIT_TYPES);
+    snapshot.workspace.trainingAreaColors ??= defaultTrainingAreaColors();
+  }
   readonly workspace = signal<Workspace>({
     cycles: [],
     templates: [],
     planningTemplate: defaultPlanning(),
     sessionTypeColors: defaultSessionTypeColors(),
+    trainingAreaColors: defaultTrainingAreaColors(),
   });
   readonly ready = signal(false);
   readonly status = signal<'loading' | 'pending' | 'saving' | 'saved' | 'failed' | 'invalid'>(
@@ -376,7 +399,7 @@ export class PlannerService {
     const { session, previous } = projectSessionPlan(
       cycle,
       plan,
-      this.sessionTypes(),
+      SESSION_TYPES,
       this.contentCategories(),
       sharePlanningText,
     );
@@ -515,10 +538,7 @@ export class PlannerService {
     this.changed();
   }
   addContent(session: Session): void {
-    session.contents.push({
-      ...newContent(nextOffset(session.contents), 30, 'Neuer Trainingsinhalt'),
-      category: session.sessionType,
-    });
+    session.contents.push(newContent(nextOffset(session.contents), 30, 'Neuer Trainingsinhalt'));
     this.sessionChanged(session, true);
   }
   removeContent(session: Session, index: number): void {
@@ -650,10 +670,7 @@ export class PlannerService {
     this.changed();
   }
   addTemplateContent(template: Template): void {
-    template.contents.push({
-      ...newContent(nextOffset(template.contents), 30, 'Neuer Trainingsinhalt'),
-      category: template.sessionType,
-    });
+    template.contents.push(newContent(nextOffset(template.contents), 30, 'Neuer Trainingsinhalt'));
     this.templateChanged(template);
   }
   removeTemplateContent(template: Template, index: number): void {
@@ -664,7 +681,7 @@ export class PlannerService {
   async load(): Promise<void> {
     try {
       const snapshot = await this.access.load();
-      this.categoryCatalog.set(snapshot.sessionTypes ?? DEFAULT_CATEGORY_CATALOG);
+      this.loadTrainingCatalog(snapshot);
       snapshot.workspace.cycles.forEach(
         (cycle) => (cycle.planning = normalizePlanning(cycle.planning)),
       );
@@ -1229,7 +1246,7 @@ export class PlannerService {
     this.acceptRestore(snapshot);
   }
   private acceptRestore(snapshot: Snapshot): void {
-    if (snapshot.sessionTypes) this.categoryCatalog.set(snapshot.sessionTypes);
+    this.loadTrainingCatalog(snapshot);
     snapshot.workspace.cycles.forEach(
       (cycle) => (cycle.planning = normalizePlanning(cycle.planning)),
     );

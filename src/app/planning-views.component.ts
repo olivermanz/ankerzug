@@ -2,6 +2,7 @@ import {
   Component,
   EventEmitter,
   Input,
+  inject,
   OnChanges,
   Output,
   SimpleChanges,
@@ -9,6 +10,7 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MacroCycle, MesoCycle, Session, PHASES, POLICIES } from './models';
+import { PlannerService } from './planner.service';
 import { validDate } from './planning';
 import {
   calendarDates,
@@ -30,6 +32,7 @@ import { DateFieldComponent } from './shared/date-field.component';
   styleUrl: './planning-views.component.css',
 })
 export class PlanningViewsComponent implements OnChanges {
+  readonly planner = inject(PlannerService);
   @Input({ required: true }) cycle!: MacroCycle;
   @Input() view: 'calendar' | 'detail' = 'calendar';
   @Input() phaseId = '';

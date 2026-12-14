@@ -88,6 +88,15 @@
                     ><small>{{
                       session.individuallyPlanned ? 'Inhalt geplant' : 'Noch ungeplant'
                     }}</small>
+                    @for (area of planner.leadingAreas(session.contents); track area.id) {
+                      <small class="calendar-training-area">
+                        <span
+                          [style.background-color]="planner.trainingAreaColor(area.id)"
+                          aria-hidden="true"
+                        ></span>
+                        {{ area.name }}
+                      </small>
+                    }
                     @if (session.reduced) {
                       <small>Reduziert</small>
                     }
@@ -161,7 +170,11 @@
         <button class="detail-session" (click)="openSession.emit(session)">
           {{ date(session.date) }} · {{ session.startTime }} · {{ session.name }} ·
           {{ session.plannedDuration }} min · {{ statuses[session.status] }} ·
-          {{ session.individuallyPlanned ? 'Inhalt geplant' : 'Noch ungeplant' }} →
+          {{ session.individuallyPlanned ? 'Inhalt geplant' : 'Noch ungeplant' }}
+          @for (area of planner.leadingAreas(session.contents); track area.id) {
+            · {{ area.name }}
+          }
+          →
         </button>
       } @empty {
         <p>Keine zugeordneten Einheiten.</p>

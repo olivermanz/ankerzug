@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent } from './app.component';
 import { DataAccessService } from './data-access.service';
-import { Backup, DEFAULT_CATEGORY_CATALOG, SaveInput, Snapshot, Template } from './models';
+import { Backup, TRAINING_AREAS, UNIT_TYPES, SaveInput, Snapshot, Template } from './models';
 import compatibilityBackup from '../../fixtures/workspace-v2.json';
 import { PlannerService } from './planner.service';
 import { localDate, newContent, newCycle, newTemplate } from './planning';
@@ -234,7 +234,7 @@ describe('MVP UI acceptance', () => {
     expect(stored.workspace.cycles[0].sessions[0].plannedDuration).toBe(20);
   });
 
-  it('summarizes block minutes and defaults only new blocks to the current focus', async () => {
+  it('summarizes planned minutes by area and starts new blocks without a type', async () => {
     const app = fixture.componentInstance;
     const cycle = structuredClone(
       compatibilityBackup.workspace.cycles[0],
@@ -259,23 +259,26 @@ describe('MVP UI acceptance', () => {
     session.contents.push({ ...newContent(0, 15, 'Spiel'), category: 'Spiel' });
     fixture.changeDetectorRef.markForCheck();
     await render();
-    expect(segments().map((segment) => segment.title)).toEqual(['Sonstiges: 15 min (100 %)']);
+    expect(segments().map((segment) => segment.title)).toEqual([
+      'Ohne Trainingsbereich: 15 min (100 %)',
+    ]);
     session.contents = [];
     fixture.changeDetectorRef.markForCheck();
     await click('＋ Trainingsinhalt');
-    expect(session.contents[0].category).toBe('ET');
+    expect(session.contents[0].category).toBe('');
+    await fill('Typ', 'ET');
 
     session.contents.push(
-      { ...newContent(30, 15, 'Koordination'), category: 'KT' },
-      { ...newContent(45, 10, 'Aufwärmen'), category: 'Aufwärmen' },
+      { ...newContent(30, 15, 'Koordination'), category: 'AHT' },
+      { ...newContent(45, 10, 'Aufwärmen'), category: 'Aufwärmen/Einschießen' },
       { ...newContent(55, 5, 'Pause'), category: 'Pause' },
     );
     fixture.changeDetectorRef.markForCheck();
     await render();
     expect(segments().map((segment) => segment.title)).toEqual([
-      'ET · Elementetraining: 30 min (50 %)',
-      'KT · Koordinationstraining: 15 min (25 %)',
-      'Sonstiges: 15 min (25 %)',
+      'Techniktraining: 30 min (50 %)',
+      'Taktiktraining: 15 min (25 %)',
+      'Ohne Trainingsbereich: 15 min (25 %)',
     ]);
     const legend = root.querySelectorAll('.session-type-legend li');
     legend[1].dispatchEvent(new Event('focus'));
@@ -287,23 +290,18 @@ describe('MVP UI acceptance', () => {
     expect(legend[0].classList.contains('is-session-type-highlighted')).toBe(true);
     segments()[0].dispatchEvent(new Event('mouseleave'));
 
-    await fill('Schwerpunkt', 'BAT');
     await click('＋ Trainingsinhalt');
     expect(session.contents.map((block) => block.category)).toEqual([
       'ET',
-      'KT',
-      'Aufwärmen',
+      'AHT',
+      'Aufwärmen/Einschießen',
       'Pause',
-      'BAT',
+      '',
     ]);
-    const focus = [...root.querySelectorAll('label')].find(
-      (label) => label.firstChild?.textContent?.trim() === 'Schwerpunkt',
-    )!;
-    expect([...focus.querySelectorAll('option')].map((option) => option.value)).toEqual(
-      app.sessionTypes,
-    );
+    expect(root.querySelector('select[name=sessionType]')).toBeNull();
     const type = root.querySelector<HTMLSelectElement>('.content-block select')!;
     expect([...type.options].map((option) => option.value)).toEqual(['', ...app.categories]);
+    expect(type.querySelector('optgroup')?.label).toBe('Techniktraining');
     expect([...type.options].map((option) => option.value)).toContain('Cool-down');
     expect([...type.options].map((option) => option.value)).not.toContain('Regeneration');
 
@@ -319,10 +317,10 @@ describe('MVP UI acceptance', () => {
     expect(
       stored.workspace.cycles[0].sessions[0].contents.slice(0, 2).map((block) => block.category),
     ).toEqual(['Alter Typ', '']);
-    await fill('Typ', 'KT');
-    expect(session.contents[0].category).toBe('KT');
+    await fill('Typ', 'AHT');
+    expect(session.contents[0].category).toBe('AHT');
     await app.planner.flush();
-    expect(stored.workspace.cycles[0].sessions[0].contents[0].category).toBe('KT');
+    expect(stored.workspace.cycles[0].sessions[0].contents[0].category).toBe('AHT');
   });
 
   it('creates a manual session from the empty list and retries a failed save in the same dialog', async () => {
@@ -347,15 +345,13 @@ describe('MVP UI acceptance', () => {
     });
     await click('Trainingseinheit hinzufügen');
     const date = dialog.querySelector<HTMLInputElement>('app-date-field input')!;
-    const type = dialog.querySelector<HTMLSelectElement>('select')!;
     const today = localDate();
     const expected = today >= cycle.startDate && today <= cycle.endDate ? today : cycle.startDate;
     expect(date.value).toBe(expected.split('-').reverse().join('.'));
-    expect(type.selectedIndex).toBe(0);
     expect(dialog.querySelector<HTMLInputElement>('[name=startTime]')!.value).toBe('');
     expect(dialog.querySelector<HTMLInputElement>('[name=plannedDuration]')!.value).toBe('');
     await click('Anlegen');
-    expect(dialog.querySelectorAll('[aria-invalid=true]')).toHaveLength(4);
+    expect(dialog.querySelectorAll('[aria-invalid=true]')).toHaveLength(3);
     expect(access.save).not.toHaveBeenCalled();
     await fill('Name der Einheit', 'Entwurf');
     dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
@@ -367,7 +363,6 @@ describe('MVP UI acceptance', () => {
     await fill('Name der Einheit', 'Zusatztraining');
     await fill('Startzeit', '18:30');
     await fill('Geplante Dauer (Minuten)', '55.5');
-    await fill('Schwerpunkt', fixture.componentInstance.sessionTypeLabels.ET);
     date.value = '31.02.2027';
     date.dispatchEvent(new Event('input', { bubbles: true }));
     await click('Anlegen');
@@ -390,14 +385,12 @@ describe('MVP UI acceptance', () => {
     await render();
     expect(dialog.textContent).toContain('außerhalb des Makrozyklus');
     expect(dialog.textContent).toContain('Feiertag');
-    expect(type.selectedIndex).toBeGreaterThan(0);
 
     expect(fixture.componentInstance.manualDraft).toEqual({
       name: 'Zusatztraining',
       date: '2026-12-07',
       startTime: '18:30',
       plannedDuration: 55,
-      sessionType: 'ET',
     });
     access.save.mockRejectedValueOnce(new Error('Test: Schreiben fehlgeschlagen'));
     await click('Anlegen');
@@ -420,7 +413,6 @@ describe('MVP UI acceptance', () => {
       startTime: '18:30',
       plannedDuration: 55,
       status: 'planned',
-      sessionType: 'ET',
       mesoCycleId: null,
       sourceTrainingSlotId: null,
       contents: [],
@@ -431,22 +423,6 @@ describe('MVP UI acceptance', () => {
   it('calculates content block times from the session start time', () => {
     expect(fixture.componentInstance.timeAt('18:00', 45)).toBe('18:45');
     expect(fixture.componentInstance.timeAt('23:30', 45)).toBe('00:15 (+1 Tag)');
-  });
-  it('offers exactly the canonical session types', () => {
-    expect(fixture.componentInstance.sessionTypes).toEqual([
-      'BAT',
-      'ET',
-      'LK',
-      'BAT-WE',
-      'ZPT',
-      'KNT',
-      'KT',
-      'AT',
-      'MT',
-      'M-T',
-      'GT',
-      'KAT',
-    ]);
   });
   it('shows the welcome section only on the overview, not below settings', async () => {
     const root = fixture.nativeElement as HTMLElement;
@@ -477,13 +453,12 @@ describe('MVP UI acceptance', () => {
     await click('Bearbeiten');
     const editor = root.querySelector('[aria-label="Vorlagenbearbeitung"]')!;
     expect(editor.textContent).not.toMatch(/Vorlagentyp|Umfang|Intensität|Spezifität/);
-    await fill('Schwerpunkt', 'ET');
     await fill('Name', 'Globale Testvorlage');
     expect(editor.querySelector('textarea[maxlength="400"]')).not.toBeNull();
     await fill('Anmerkungen', 'Aufbau vorbereiten.\nMaterial gemeinsam prüfen.');
     await planner.settled();
     expect(stored.workspace.templates[0]).toMatchObject({
-      sessionType: 'ET',
+      sessionType: 'BAT',
       volume: 3,
       intensity: 4,
       competitionSpecificity: 5,
@@ -613,43 +588,42 @@ describe('MVP UI acceptance', () => {
       expect(stored.workspace[collection]).toHaveLength(49);
     });
   });
-  it('renders the training type names from the stored catalog', async () => {
-    stored.sessionTypes = DEFAULT_CATEGORY_CATALOG.map((entry) => {
-      if (entry.code === 'BAT') return { ...entry, name: 'Lokaler Schwerpunkt' };
-      if (entry.code === 'Pause') return { ...entry, name: 'Lokale Pause' };
-      return entry;
-    });
-    await fixture.componentInstance.planner.load();
-    await click('Einstellungen');
-    await click('Trainingstypen');
-
+  it('renders the current catalog received from native storage', async () => {
+    stored.trainingAreas = TRAINING_AREAS.map((entry, index) =>
+      index === 0 ? { ...entry, name: 'Lokaler Trainingsbereich' } : entry,
+    );
+    stored.unitTypes = UNIT_TYPES.map((entry) =>
+      entry.code === 'Pause' ? { ...entry, name: 'Lokale Pause' } : entry,
+    );
     const planner = fixture.componentInstance.planner;
-    expect(planner.contentCategories()).toContain('Pause');
-    expect(planner.contentTypeLabel('Pause')).toBe('Lokale Pause');
-    expect(planner.sessionTypes()).not.toContain('Pause');
+    await planner.load();
+    await click('Einstellungen');
+    await click('Trainingsbereiche');
+    expect(planner.contentTypeLabel('Pause')).toBe('Pause · Lokale Pause');
     const root = fixture.nativeElement as HTMLElement;
     expect(root.querySelector('.session-type-color-list > label')?.textContent).toContain(
-      'BAT · Lokaler Schwerpunkt',
+      'Lokaler Trainingsbereich',
     );
   });
-  it('edits persisted global session-type colors in Trainingstypen, one picker per row', async () => {
+  it('persists six training-area colors through the workspace autosave', async () => {
     const root = fixture.nativeElement as HTMLElement;
     await click('Einstellungen');
-    await click('Trainingstypen');
+    await click('Trainingsbereiche');
     const rows = root.querySelectorAll('.session-type-color-list > label');
-    expect(rows).toHaveLength(12);
+    expect(rows).toHaveLength(6);
     for (const row of rows) {
       expect(row.querySelectorAll('input[type="color"]')).toHaveLength(1);
     }
-    expect(root.querySelector('.phase-settings')).toBeNull();
     const color = rows[0].querySelector('input')!;
     color.value = '#123456';
     color.dispatchEvent(new Event('input', { bubbles: true }));
     await render();
-    expect(fixture.componentInstance.planner.workspace().sessionTypeColors?.BAT).toBe('#123456');
-    await fixture.componentInstance.planner.flush();
-    await fixture.componentInstance.planner.load();
-    expect(fixture.componentInstance.planner.workspace().sessionTypeColors?.BAT).toBe('#123456');
+    const planner = fixture.componentInstance.planner;
+    await planner.flush();
+    const id = TRAINING_AREAS[0].id;
+    expect(stored.workspace.trainingAreaColors?.[id]).toBe('#123456');
+    await planner.load();
+    expect(planner.trainingAreaColor(id)).toBe('#123456');
   });
   it('opens settings on Allgemein and saves the goals checkbox independently', async () => {
     const root = fixture.nativeElement as HTMLElement;
@@ -658,7 +632,7 @@ describe('MVP UI acceptance', () => {
     expect(Array.from(sections, (button) => button.textContent.trim())).toEqual([
       'Allgemein',
       'Mesozyklen',
-      'Trainingstypen',
+      'Trainingsbereiche',
       'MCP',
     ]);
     expect(sections[0].getAttribute('aria-pressed')).toBe('true');
@@ -899,8 +873,11 @@ describe('MVP UI acceptance', () => {
     expect(c.sessions).toHaveLength(2);
     const first = c.sessions[0],
       second = c.sessions[1];
-    first.sessionType = 'BAT';
-    second.sessionType = 'BAT';
+    first.contents = [
+      { ...newContent(0, 30, 'Technik'), category: 'BAT', plannedArrowCount: 80 },
+      { ...newContent(30, 30, 'Taktik'), category: 'AHT', plannedArrowCount: 0 },
+    ];
+    second.contents = [{ ...newContent(0, 30, 'Technik'), category: 'BAT' }];
     first.plannedArrowCount = 80;
     second.plannedArrowCount = null;
     c.goals.push({
@@ -925,8 +902,8 @@ describe('MVP UI acceptance', () => {
     expect(root.querySelector('.stats-grid')?.textContent).toContain('2 geplant');
     const legend = root.querySelector('.session-type-legend')!;
     expect(legend.textContent).toContain('Legende');
-    expect(legend.querySelectorAll('li')).toHaveLength(12);
-    expect(legend.textContent).toContain('BAT · Bewegungsablauftraining');
+    expect(legend.querySelectorAll('li')).toHaveLength(7);
+    expect(legend.textContent).toContain('Techniktraining');
     expect(
       (legend.querySelector('.session-type-legend-swatch') as HTMLElement).style.backgroundColor,
     ).toBe('rgb(21, 95, 160)');
@@ -950,6 +927,7 @@ describe('MVP UI acceptance', () => {
     expect(root.textContent).toContain('05.10.2026 – 11.10.2026');
     await click('←');
     expect(root.querySelectorAll('.calendar-session')).toHaveLength(2);
+    expect(root.querySelector('.calendar-session')?.textContent).toContain('Taktiktraining');
     expect(root.querySelector('.calendar-session')?.getAttribute('data-color')).toBe('blue');
     const ribbon = root.querySelector('.calendar-phase-ribbon') as HTMLButtonElement;
     expect(root.querySelectorAll('.calendar-phase-ribbon')).toHaveLength(1);
@@ -974,7 +952,7 @@ describe('MVP UI acceptance', () => {
       'Dauer',
       'Mesozyklus',
       'Name der Einheit',
-      'Schwerpunkt',
+      'Führende Trainingsbereiche',
       'Status',
       'Inhalt geplant',
     ]) {
@@ -996,7 +974,8 @@ describe('MVP UI acceptance', () => {
     await fill('Statusfilter', 'Geplant');
     await fill('Inhaltsplanung', 'Geplant');
     expect(root.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(root.querySelector('tbody')?.textContent).toContain('Bewegungsablauftraining');
+    expect(root.querySelector('tbody')?.textContent).toContain('Techniktraining');
+    expect(root.querySelector('tbody')?.textContent).toContain('Taktiktraining');
     await fill('Inhaltsplanung', 'Ungeplant');
     expect(root.textContent).toContain('0 von 2 Einheiten sichtbar');
     await click('Filter einklappen');
@@ -1171,7 +1150,7 @@ describe('MVP UI acceptance', () => {
     expect(fixture.nativeElement.textContent).not.toContain('Nur im Trainingslager');
     expect(fixture.nativeElement.textContent).not.toContain('Schwerpunkt');
     await click('Terminvorschau erstellen →');
-    expect(fixture.nativeElement.textContent).toContain('Schwerpunkt kann später geändert werden.');
+    expect(fixture.nativeElement.textContent).not.toContain('Vorschautyp');
     await click('Auswahl erzeugen');
     const c = planner.workspace().cycles[0];
     const before = structuredClone(c);
@@ -1335,7 +1314,7 @@ describe('MVP UI acceptance', () => {
     await click('Auswahl erzeugen');
     const cycle = planner.workspace().cycles[0];
     const manual = cycle.sessions[0];
-    manual.contents[0].content = 'Trainerinhalt';
+    manual.contents.push(newContent(0, 30, 'Trainerinhalt'));
     planner.sessionChanged(manual, true);
     const removed = cycle.sessions[1];
     planner.removeSession(cycle, removed);
@@ -1438,10 +1417,12 @@ describe('MVP UI acceptance', () => {
     await click('Auswahl erzeugen');
     expect(fixture.componentInstance.cycle()!.sessions).toHaveLength(23);
     await click('Öffnen →');
+    expect(fixture.componentInstance.selectedSession()!.contents).toEqual([]);
+    await click('＋ Trainingsinhalt');
     const contentTextareas = fixture.nativeElement.querySelectorAll(
       '.content-block textarea',
     ) as NodeListOf<HTMLTextAreaElement>;
-    expect(contentTextareas[1].value).toBe('Aufwärmen und Einschießen');
+    expect(contentTextareas[1].value).toBe('Neuer Trainingsinhalt');
     expect(contentTextareas[0].maxLength).toBe(300);
     expect(fixture.nativeElement.querySelector('.content-block')!.textContent).toMatch(
       /Ziele[\s\S]*Inhalte/,
@@ -1472,8 +1453,6 @@ describe('MVP UI acceptance', () => {
     const labels = [...fixture.nativeElement.querySelectorAll('label')] as HTMLLabelElement[];
     expect(labels.some((label) => label.firstChild?.textContent?.trim() === 'Ort')).toBe(false);
     await fill('Name der Einheit', 'Technik und Scoring');
-    await click('Inhalt entfernen');
-    await click('＋ Trainingsinhalt');
     await fill('Inhalte', 'Technik\nDrei Serien mit Fokus auf den Ankerpunkt.');
     await fill('Material', 'Bogen, Theraband');
     await fill('Dauer (Minuten)', '45', 1);

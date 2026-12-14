@@ -329,6 +329,24 @@ Exercise these planning and compatibility scenarios in addition to the baseline 
   destructive confirmations and closing with pending/failed writes. Related
   operations commit atomically and never present failed persistence as saved.
 
+### Training areas and unit types (Issue 34)
+
+1. Generate a session from a recurring slot. Check the preview and the saved
+   time and duration, then open the editor and verify that it starts with zero
+   blocks.
+2. Add 30 minutes of `ET`, 20 of `AHT` and 10 of `Aufwärmen/Einschießen`
+   to a 90-minute session. Verify the three totals in its chart and in the
+   mesocycle overview. Verify the leading area in the calendar and list.
+   Set `AHT` to 30 minutes and confirm that both leading areas appear and
+   either area filter includes the session.
+3. In a phase with the competition-specific warning, check an eligible
+   session containing `LK`, then change the block to `WKT`. Repeat with
+   cancelled and moved entries. Check the diagram totals after each change.
+4. Save a custom training-area color, restart and inspect both diagrams.
+   Save a ZIP backup, restore an older backup and then restore the new ZIP.
+   Import a template containing a retired type and verify the current
+   block category, preserved notes and new imported IDs.
+
 ### Individualtraining
 
 Use the native exploration application and an isolated SQLite workspace. Create

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { id, MacroCycle } from './models';
-import { acceptPreview, generatePreview, newCycle, phaseProposal, validateCycle } from './planning';
+import {
+  acceptPreview,
+  generatePreview,
+  generationBaseline,
+  newContent,
+  newCycle,
+  phaseProposal,
+  validateCycle,
+} from './planning';
 import { applyRegeneration, regenerationPreview } from './regeneration';
 import fixture from '../../fixtures/workspace-regeneration.json';
 import { Backup } from './models';
@@ -52,6 +60,12 @@ describe('safe regeneration', () => {
     const cycle = planned();
     expect(regenerationPreview(cycle).rows.every((r) => r.kind === 'unchanged')).toBe(true);
     expect(applyRegeneration(cycle, regenerationPreview(cycle))).toEqual(cycle);
+    for (const session of cycle.sessions) {
+      session.contents = [
+        { ...newContent(0, 30, 'Aufwärmen und Einschießen'), category: 'Aufwärmen/Einschießen' },
+      ];
+      session.generationBaseline = generationBaseline(session);
+    }
     const ids = cycle.sessions.map((s) => [s.id, s.contents[0].id]);
     cycle.slots[0].startTime = '19:00';
     cycle.slots[0].defaultDuration = 90;
@@ -69,7 +83,7 @@ describe('safe regeneration', () => {
     const moved = cycle.sessions[0];
     moved.date = '2026-10-01';
     moved.manuallyModified = true;
-    moved.contents[0].content = 'Trainerentscheidung';
+    moved.contents.push(newContent(0, 30, 'Trainerentscheidung'));
     const deleted = cycle.sessions.splice(1, 1)[0];
     cycle.exclusions.push(deleted.occurrenceKey);
     cycle.slots[0].startTime = '20:00';
@@ -87,7 +101,7 @@ describe('safe regeneration', () => {
   it('detects content deviations even without a manual flag and only applies scheduling after approval', () => {
     const cycle = planned();
     const edited = cycle.sessions[0];
-    edited.contents[0].content = 'Nicht markierte Trainerentscheidung';
+    edited.contents.push(newContent(0, 30, 'Nicht markierte Trainerentscheidung'));
     cycle.slots[0].startTime = '20:00';
     const preview = regenerationPreview(cycle);
     const row = preview.rows.find((r) => r.before?.id === edited.id)!;
@@ -118,7 +132,7 @@ describe('safe regeneration', () => {
   it('protects actual records and session goals when source dates disappear', () => {
     const cycle = planned();
     const actual = cycle.sessions[0];
-    actual.contents[0].actualArrowCount = 0;
+    actual.contents.push({ ...newContent(0, 30, 'Technik'), actualArrowCount: 0 });
     actual.actualDuration = 0;
     const goalSession = cycle.sessions[1];
     cycle.goals.push({
@@ -246,15 +260,11 @@ describe('safe regeneration', () => {
     expect(cycle).toEqual(before);
   });
 
-  it('updates untouched phase type defaults and persists declined new dates', () => {
+  it('keeps phase-only changes out of generic schedule updates and persists declined new dates', () => {
     const cycle = planned();
     cycle.mesocycles.forEach((phase) => (phase.type = 'UWV'));
     const result = applyRegeneration(cycle, regenerationPreview(cycle));
-    expect(
-      result.sessions.every(
-        (s) => s.sessionType === 'ZPT' && s.contents[0].content === 'Aufwärmen und Einschießen',
-      ),
-    ).toBe(true);
+    expect(result.sessions).toEqual(cycle.sessions);
     result.slots[0].weekday = 4;
     const preview = regenerationPreview(result);
     const declined = preview.rows.find((r) => r.kind === 'add')!;

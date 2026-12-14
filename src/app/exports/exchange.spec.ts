@@ -62,7 +62,7 @@ describe('macrocycle exchange', () => {
       },
     ];
     const packet = macroCyclePackage(cycle, w.templates);
-    expect(packet.formatVersion).toBe(3);
+    expect(packet.formatVersion).toBe(4);
     expect(() => importPreview(w, { ...packet, formatVersion: 2 })).toThrow('Nicht unterstütztes');
     const preview = importPreview(w, packet);
     const imported = projectedImport(w, preview).cycles.at(-1)!.individualPlans![0];
@@ -149,7 +149,6 @@ describe('macrocycle exchange', () => {
       date: cycle.startDate,
       startTime: '18:00',
       plannedDuration: 45,
-      sessionType: 'ET',
     });
     cycle.sessions.push(manual);
     const imported = importPreview(w, macroCyclePackage(cycle, w.templates)).cycle.sessions.at(-1)!;

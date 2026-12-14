@@ -58,43 +58,30 @@ describe('periodization', () => {
     );
   });
 
-  it.each(['KAT', 'KT', 'KNT'] as const)(
-    'generates and validates %s sessions from slots without assigning load or arrow counts',
-    (sessionType) => {
+  it.each(['VP1', 'VP2', 'WP', 'UWV'] as const)(
+    'generates generic sessions for %s with slot defaults and preview edits',
+    (phase) => {
       const c = withSlots();
-      c.mesocycles = [];
-      c.slots.forEach((slot) => (slot.sessionType = sessionType));
+      c.mesocycles = [
+        { ...c.mesocycles[0], type: phase, startDate: c.startDate, endDate: c.endDate },
+      ];
+      c.slots.forEach((slot) => (slot.sessionType = 'MT'));
       const preview = generatePreview(c);
-      expect(preview.length).toBeGreaterThan(0);
-      expect(preview.every((row) => row.sessionType === sessionType)).toBe(true);
+      expect(preview[0]).toMatchObject({
+        startTime: '18:00',
+        slotName: 'Training',
+        duration: 120,
+        mesoCycleId: c.mesocycles[0].id,
+      });
+      expect(preview[0]).not.toHaveProperty('sessionType');
+      preview[0].duration = 90;
       acceptPreview(c, preview);
-      expect(c.sessions.every((session) => session.sessionType === sessionType)).toBe(true);
-      expect(c.sessions[0].contents[0].content).toBe('Aufwärmen und Einschießen');
-      expect(c.sessions[0].plannedArrowCount).toBeNull();
-      expect(c.sessions[0].volume).toBeNull();
+      expect(c.sessions[0].plannedDuration).toBe(90);
+      expect(c.sessions.every(({ contents }) => contents.length === 0)).toBe(true);
+      expect(c.slots.every((slot) => slot.sessionType === 'MT')).toBe(true);
       expect(validateWorkspace({ cycles: [c], templates: [] })).toEqual([]);
     },
   );
-  it.each([
-    ['VP1', 'ET'],
-    ['VP2', 'KNT'],
-    ['WP', 'BAT'],
-    ['UWV', 'ZPT'],
-  ] as const)('prefills %s with %s while keeping preview edits', (phase, type) => {
-    const c = withSlots();
-    c.mesocycles = [
-      { ...c.mesocycles[0], type: phase, startDate: c.startDate, endDate: c.endDate },
-    ];
-    c.slots.forEach((s) => (s.sessionType = 'MT'));
-    const preview = generatePreview(c);
-    expect(preview.length).toBeGreaterThan(0);
-    expect(preview.every((r) => r.sessionType === type)).toBe(true);
-    preview[0].sessionType = 'KT';
-    acceptPreview(c, preview);
-    expect(c.sessions[0].sessionType).toBe('KT');
-    expect(c.sessions.slice(1).every((s) => s.sessionType === type)).toBe(true);
-    expect(c.slots.every((s) => s.sessionType === 'MT')).toBe(true);
-  });
   it('defaults proposals to grey and validates the six mesocycle colors', () => {
     const c = withSlots();
     expect(c.mesocycles.every((m) => m.color === 'grey')).toBe(true);
@@ -207,7 +194,7 @@ describe('generation and section 32 acceptance', () => {
     expect(c.sessions).toHaveLength(24);
     expect(generatePreview(c)).toEqual([]);
     const s = c.sessions[0];
-    expect(s.contents[0].content).toBe('Aufwärmen und Einschießen');
+    expect(s.contents).toEqual([]);
     expect(s.individuallyPlanned).toBe(false);
     s.contents = [];
     expect(nextOffset(s.contents)).toBe(0);
@@ -280,6 +267,7 @@ describe('generation and section 32 acceptance', () => {
     const c = withSlots();
     acceptPreview(c, generatePreview(c));
     const session = c.sessions[0];
+    session.contents.push(newContent(0, 30, 'Vorhandener Block'));
     const template = structuredClone((fixture as Backup).workspace.templates[0]);
     template.contents = [newContent(80, 15, 'Technik'), newContent(5, 10, 'Pause')];
     template.contents[1].category = 'Pause';
@@ -297,6 +285,7 @@ describe('generation and section 32 acceptance', () => {
     const c = withSlots();
     acceptPreview(c, generatePreview(c));
     const s = c.sessions[0];
+    s.contents.push(newContent(0, 30, 'Vorhandener Block'));
     const t = structuredClone((fixture as Backup).workspace.templates[0]);
     applyTemplate([s], t, 'empty');
     expect(s.contents).toHaveLength(1);
@@ -375,7 +364,7 @@ describe('revised planning acceptance', () => {
     c.mesocycles = phases;
     expect(detailedWarnings(c).some((w) => w.message.includes('ohne UWV'))).toBe(false);
   });
-  it('uses deliberately selected holiday slots/durations, camps and type-aware warm-up through endDate', () => {
+  it('uses deliberately selected holiday slots/durations, camps and generic sessions through endDate', () => {
     const c = withSlots();
     c.endDate = '2026-12-13';
     const period = {
@@ -396,7 +385,6 @@ describe('revised planning acceptance', () => {
         .every((r) => r.slotId === c.slots[0].id && r.duration === 60),
     ).toBe(true);
     expect(preview.some((r) => r.date > '2026-12-06')).toBe(true);
-    preview[0].sessionType = 'MT';
     preview[0].applyProfile = true;
     preview[0].profile.volume = 2;
     acceptPreview(c, preview);
@@ -435,7 +423,7 @@ describe('revised planning acceptance', () => {
       actualArrowCount: 150,
       actualDuration: 100,
     });
-    Object.assign(s.contents[0], { plannedArrowCount: 999, actualArrowCount: 999 });
+    s.contents.push({ ...newContent(), plannedArrowCount: 999, actualArrowCount: 999 });
     const totals = summarize([s]);
     expect(totals.durationDelta.total).toBe(-20);
     expect(totals.arrowDelta.total).toBe(-30);
@@ -488,12 +476,35 @@ describe('revised planning acceptance', () => {
   });
 });
 
+it('requires a WKT block in an active session of an eligible phase', () => {
+  const c = withSlots();
+  const phase = c.mesocycles[0];
+  phase.type = 'WP';
+  acceptPreview(c, generatePreview(c));
+  const session = c.sessions[0];
+  session.mesoCycleId = phase.id;
+  const block = { ...newContent(0, 20, 'Wettkampf'), category: 'LK' };
+  session.contents.push(block);
+  const warning = () =>
+    detailedWarnings(c).some(
+      ({ message }) => message === `${phase.name}: keine wettkampfspezifische Einheit.`,
+    );
+  expect(warning()).toBe(true);
+  for (const status of ['cancelled', 'moved', 'completed'] as const) {
+    // Include a generic planned appointment so the existing phase eligibility still applies.
+    c.sessions[1].mesoCycleId = phase.id;
+    session.status = status;
+    block.category = 'WKT';
+    expect(warning()).toBe(status !== 'completed');
+  }
+});
+
 describe('warning thresholds', () => {
   it('keeps known partial planning values after observations and later block edits', () => {
     const c = withSlots();
     acceptPreview(c, generatePreview(c));
     const s = c.sessions[0];
-    s.contents[0].plannedArrowCount = 40;
+    s.contents.push({ ...newContent(), plannedArrowCount: 40 });
     s.contents.push(newContent(30, 30, 'B'));
     s.status = 'completed';
     captureOriginalPlan(s);

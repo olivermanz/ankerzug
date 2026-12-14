@@ -51,7 +51,7 @@ pub fn parse_package(contents: &str) -> Result<MacroCyclePackage> {
     let package: MacroCyclePackage = serde_json::from_value(value)
         .map_err(|e| invalid(&format!("Ungültiges Makrozyklus-Paket: {e}")))?;
     if package.kind != "ankerzug-macrocycle"
-        || ![1, 2, 3].contains(&package.format_version)
+        || ![1, 2, 3, 4].contains(&package.format_version)
         || package.data_version != 2
     {
         return Err(invalid("Nicht unterstützte Makrozyklus-Paketversion."));
@@ -67,6 +67,7 @@ pub fn parse_package(contents: &str) -> Result<MacroCyclePackage> {
         cycles: vec![package.cycle.clone()],
         templates: package.templates.clone(),
         session_type_colors: crate::models::default_session_type_colors(),
+        training_area_colors: crate::training_areas::default_colors(),
         planning_template: None,
     };
     validate(&workspace)?;
@@ -114,6 +115,7 @@ pub(crate) fn parse_template_package(contents: &str) -> Result<TemplatePackage> 
         cycles: vec![],
         templates: package.templates.clone(),
         session_type_colors: crate::models::default_session_type_colors(),
+        training_area_colors: crate::training_areas::default_colors(),
         planning_template: None,
     };
     validate(&workspace)?;
@@ -473,7 +475,7 @@ mod tests {
             .generation_baseline
             .as_ref()
             .unwrap();
-        assert_eq!(baseline.contents[0].category, "KT");
+        assert_eq!(baseline.contents[0].category, "SKT");
     }
 
     #[test]
@@ -506,6 +508,7 @@ mod tests {
         let original = Workspace {
             games: vec![],
             session_type_colors: crate::models::default_session_type_colors(),
+            training_area_colors: crate::training_areas::default_colors(),
             planning_template: Some(packet.cycle.planning.clone()),
             cycles: vec![packet.cycle],
             templates: packet.templates,
@@ -566,7 +569,9 @@ mod tests {
         // Additive default fields may serialize; every existing compatibility value survives.
         assert_eq!(result["cycle"]["weeks"], value["cycle"]["weeks"]);
         assert_eq!(result["cycle"]["goals"], value["cycle"]["goals"]);
-        assert_eq!(result["cycle"]["sessions"], value["cycle"]["sessions"]);
+        let mut expected = value["cycle"]["sessions"].clone();
+        expected[0]["contents"][0]["category"] = "Aufwärmen/Einschießen".into();
+        assert_eq!(result["cycle"]["sessions"], expected);
         for key in ["kind", "formatVersion", "dataVersion", "unknown"] {
             let mut invalid = value.clone();
             invalid[key] = serde_json::json!(99);
@@ -579,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn macrocycle_package_v3_round_trips_individual_training() {
+    fn macrocycle_package_v3_migrates_tasks_and_v4_round_trips_individual_training() {
         let mut value = package();
         value["cycle"]["individualPlans"] =
             serde_json::to_value(crate::individual_training::fixture_plans()).unwrap();
@@ -593,12 +598,25 @@ mod tests {
             result["cycle"]["individualPlans"],
             value["cycle"]["individualPlans"]
         );
+        let mut current = result;
+        current["formatVersion"] = 4.into();
+        assert_eq!(
+            serde_json::to_value(parse_package(&current.to_string()).unwrap()).unwrap(),
+            current
+        );
         let mut legacy = value.clone();
+        legacy["cycle"]["individualPlans"][0]["tasks"][0]["sessionType"] = "BAT-WE".into();
         legacy["cycle"]["individualPlans"][0]["tasks"][0]
             .as_object_mut()
             .unwrap()
             .remove("title");
         let legacy = parse_package(&legacy.to_string()).unwrap();
+        assert_eq!(
+            legacy.cycle.individual_plans[0].tasks[0]
+                .session_type
+                .as_str(),
+            "WKT"
+        );
         assert_eq!(
             legacy.cycle.individual_plans[0].tasks[0].title,
             crate::models::DEFAULT_INDIVIDUAL_TRAINING_TASK_TITLE
@@ -675,6 +693,7 @@ mod tests {
             cycles: vec![packet.cycle.clone()],
             templates: packet.templates.clone(),
             session_type_colors: crate::models::default_session_type_colors(),
+            training_area_colors: crate::training_areas::default_colors(),
             planning_template: None,
         };
         let saved = store
@@ -704,6 +723,7 @@ mod tests {
                         cycles: vec![],
                         templates: vec![],
                         session_type_colors: crate::models::default_session_type_colors(),
+                        training_area_colors: crate::training_areas::default_colors(),
                         planning_template: None,
                     },
                     attachments: vec![]
