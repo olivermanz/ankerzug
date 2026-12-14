@@ -93,6 +93,65 @@ describe('MVP UI acceptance', () => {
       workspaceDialog.dispatchEvent(new Event('close'));
     };
   });
+
+  it('saves mesocycle targets on blur and blocks navigation until a draft is valid', async () => {
+    const app = fixture.componentInstance;
+    const cycle = newCycle(undefined, '2026-10-12');
+    cycle.name = 'Zielwerttest';
+    cycle.competitions[0].name = 'Hauptwettkampf';
+    app.planner.workspace().cycles.push(cycle);
+    app.open(cycle);
+    fixture.changeDetectorRef.markForCheck();
+    await click('Mesozyklen');
+    await click('＋ Manuell anlegen');
+    const [phase] = cycle.mesocycles;
+    await fill('Trainingsbereich hinzufügen', 'Techniktraining');
+    await fill('Trainingsbereich hinzufügen', 'Taktiktraining');
+    expect(phase.trainingAreaTargets?.map(({ percent }) => percent)).toEqual([0, 0]);
+
+    const root = fixture.nativeElement as HTMLElement;
+    for (const row of root.querySelectorAll('.training-area-target')) {
+      expect([...row.children].map(({ tagName }) => tagName)).toEqual(['INPUT', 'LABEL', 'BUTTON']);
+    }
+    const inputs = () => [
+      ...root.querySelectorAll<HTMLInputElement>('.training-area-target-input'),
+    ];
+    const blur = async (index: number) => {
+      inputs()[index].dispatchEvent(new Event('blur'));
+      await render();
+    };
+    await fill('Techniktraining (%)', '60');
+    expect(phase.trainingAreaTargets?.[0].percent).toBe(0);
+    await blur(0);
+    expect(phase.trainingAreaTargets?.[0].percent).toBe(60);
+    await fill('Taktiktraining (%)', '40,01');
+    expect(root.querySelector('.training-area-targets [role="alert"]')).toBeNull();
+    await blur(1);
+    expect(root.querySelector('.training-area-targets [role="alert"]')?.textContent).toContain(
+      'höchstens 100 %',
+    );
+    await click('Mesozyklus-Ansicht öffnen');
+    await click('Einstellungen');
+    expect(app.tab()).toBe('phases');
+    expect(phase.trainingAreaTargets?.[1].percent).toBe(0);
+
+    await fill('Taktiktraining (%)', ' 40.00 ');
+    await blur(1);
+    expect(inputs()[1].value).toBe('40');
+    expect(root.querySelector('.training-area-targets [role="alert"]')).toBeNull();
+    root.querySelector<HTMLButtonElement>('[aria-label="Taktiktraining entfernen"]')!.click();
+    await render();
+    expect(phase.trainingAreaTargets?.map(({ percent }) => percent)).toEqual([60]);
+    await click('Übersicht');
+    expect(app.tab()).toBe('overview');
+    const target = root.querySelector<HTMLElement>('.mesocycle-comparison-bar.is-target')!;
+    const planned = target.nextElementSibling?.nextElementSibling;
+    expect(target.querySelector<HTMLElement>('.mesocycle-composition-segment')?.style.width).toBe(
+      '60%',
+    );
+    expect(planned?.querySelector('.mesocycle-composition-segment')).toBeNull();
+    expect(planned?.textContent?.trim()).toBe('Keine Inhalte geplant');
+  });
   afterEach(() => {
     fixture.destroy();
     vi.restoreAllMocks();
@@ -893,6 +952,10 @@ describe('MVP UI acceptance', () => {
     c.goals[0].scope = 'mesocycle';
     c.goals[0].reference = p.id;
     c.goals[0].description = 'Gemeinsame Schussroutine';
+    p.trainingAreaTargets = [
+      { trainingAreaId: TRAINING_AREAS[1].id, percent: 40 },
+      { trainingAreaId: TRAINING_AREAS[0].id, percent: 60 },
+    ];
     planner.changed();
     fixture.changeDetectorRef.markForCheck();
     await click('Übersicht');
@@ -908,7 +971,24 @@ describe('MVP UI acceptance', () => {
       (legend.querySelector('.session-type-legend-swatch') as HTMLElement).style.backgroundColor,
     ).toBe('rgb(21, 95, 160)');
     const batLegend = legend.querySelector('li') as HTMLElement;
-    const batSegment = root.querySelector('.mesocycle-composition-segment') as HTMLElement;
+    const segments = (label: string) => [
+      ...root.querySelectorAll<HTMLElement>(
+        `.mesocycle-comparison-bar[aria-label="${label}"] .mesocycle-composition-segment`,
+      ),
+    ];
+    const targetSegments = segments('Soll');
+    const plannedSegments = segments('Geplant');
+    expect(targetSegments.map(({ title, style }) => [title, style.width])).toEqual([
+      ['Techniktraining', '60%'],
+      ['Taktiktraining', '40%'],
+    ]);
+    expect(plannedSegments.map(({ title }) => title)).toEqual([
+      'Techniktraining: 60 min',
+      'Taktiktraining: 30 min',
+    ]);
+    expect(Number.parseFloat(plannedSegments[0].style.width)).toBeCloseTo((60 / 90) * 100);
+    expect(root.querySelector('.mesocycle-comparison')?.textContent).not.toContain('%');
+    const [batSegment] = plannedSegments;
     batLegend.dispatchEvent(new MouseEvent('mouseenter'));
     await render();
     expect(batLegend.classList).toContain('is-session-type-highlighted');

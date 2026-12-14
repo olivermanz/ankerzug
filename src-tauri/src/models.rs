@@ -102,6 +102,13 @@ pub struct Content {
     pub notes: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrainingAreaTarget {
+    pub training_area_id: String,
+    pub percent: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MesoCycle {
@@ -114,6 +121,8 @@ pub struct MesoCycle {
     pub r#type: PhaseType,
     #[serde(default)]
     pub color: MesoCycleColor,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub training_area_targets: Vec<TrainingAreaTarget>,
     pub legacy_arrow_count: Option<u32>,
     pub sequence_number: Option<u32>,
     pub target_competition_id: Option<String>,

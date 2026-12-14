@@ -34,6 +34,7 @@ import {
   Template,
   Workspace,
 } from './models';
+import { trainingAreaTargetError } from './training-areas';
 const DAY = 86400000;
 export function validDate(date: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '0001-01-01') return false;
@@ -667,6 +668,8 @@ export function validateCycle(c: MacroCycle): string[] {
   )
     errors.push('Der Hauptwettkampf muss am oder nach dem Start liegen (maximal zehn Jahre).');
   for (const m of c.mesocycles) {
+    const targetError = trainingAreaTargetError(m.trainingAreaTargets);
+    if (targetError) errors.push(targetError);
     if (!Object.hasOwn(MESOCYCLE_COLORS, m.color)) errors.push('Ungültige Mesozyklusfarbe.');
     if (
       !m.name.trim() ||

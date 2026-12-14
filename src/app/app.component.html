@@ -1,7 +1,7 @@
 <app-welcome />
 <div class="app-shell">
   <aside class="sidebar" [attr.inert]="restoringBackup() ? '' : null">
-    <a class="brand" href="/" aria-label="Ankerzug Startseite"
+    <a class="brand" href="/" aria-label="Ankerzug Startseite" (click)="finishTrainingAreaEdit()"
       ><span class="brand-mark">◎</span
       ><span>Ankerzug<small>TRAINING MIT PERSPEKTIVE</small></span></a
     >
@@ -19,10 +19,7 @@
       <div class="sidebar-heading">PLANUNG</div>
       <nav aria-label="Makrozyklus-Navigation">
         @for (item of nav; track item[0]) {
-          <button
-            [class.active]="tab() === item[0]"
-            (click)="tab.set(item[0]); selectedSession.set(null)"
-          >
+          <button [class.active]="tab() === item[0]" (click)="navigate(item[0])">
             {{ item[1] }}
           </button>
         }
@@ -31,14 +28,14 @@
     <hr class="nav-separator" />
     <button
       [class.active]="tab() === 'templates'"
-      (click)="tab.set('templates'); selectedSession.set(null)"
+      (click)="navigate('templates')"
       [disabled]="!planner.ready()"
     >
       Vorlagen
     </button>
     <button
       [class.active]="tab() === 'games'"
-      (click)="tab.set('games'); selectedSession.set(null)"
+      (click)="navigate('games')"
       [disabled]="!planner.ready()"
     >
       Trainingsspiele
@@ -46,7 +43,7 @@
     <hr class="nav-separator" />
     <button
       [class.active]="tab() === 'exports'"
-      (click)="tab.set('exports'); selectedSession.set(null)"
+      (click)="navigate('exports')"
       [disabled]="!planner.ready()"
     >
       Export & Import
@@ -75,7 +72,7 @@
     </button>
     <button
       [class.active]="tab() === 'info'"
-      (click)="tab.set('info'); selectedSession.set(null)"
+      (click)="navigate('info')"
       [disabled]="!planner.ready()"
     >
       Info
@@ -407,47 +404,60 @@
                 <span>{{ summary.days }} Tage</span>
               </div>
               <div
-                class="mesocycle-composition"
+                class="mesocycle-comparison"
+                role="group"
                 [attr.aria-label]="'Trainingsbereiche für ' + summary.phase.name"
               >
-                @if (summary.segments.length) {
-                  @for (segment of summary.segments; track segment.areaId) {
-                    <span
-                      class="mesocycle-composition-segment"
-                      tabindex="0"
-                      [class.is-session-type-highlighted]="
-                        highlightedPhaseArea() === segment.areaId
-                      "
-                      [class.is-session-type-muted]="
-                        highlightedPhaseArea() !== undefined &&
-                        highlightedPhaseArea() !== segment.areaId
-                      "
-                      (mouseenter)="highlightedPhaseArea.set(segment.areaId)"
-                      (mouseleave)="highlightedPhaseArea.set(undefined)"
-                      (focus)="highlightedPhaseArea.set(segment.areaId)"
-                      (blur)="highlightedPhaseArea.set(undefined)"
-                      [style.flex-grow]="segment.share"
-                      [style.background-color]="planner.trainingAreaColor(segment.areaId)"
-                      [title]="
-                        planner.trainingAreaLabel(segment.areaId) +
-                        ': ' +
-                        segment.minutes +
-                        ' min (' +
-                        segment.percent +
-                        ' %)'
-                      "
-                      [attr.aria-label]="
-                        planner.trainingAreaLabel(segment.areaId) +
-                        ': ' +
-                        segment.minutes +
-                        ' Minuten, ' +
-                        segment.percent +
-                        ' Prozent'
-                      "
-                    ></span>
-                  }
-                } @else {
-                  <span class="mesocycle-composition-empty">Keine Inhalte geplant</span>
+                @for (label of ['Soll', 'Geplant']; track label) {
+                  @let isTarget = label === 'Soll';
+                  <span class="mesocycle-comparison-label" aria-hidden="true">{{ label }}</span>
+                  <div
+                    class="mesocycle-composition mesocycle-comparison-bar"
+                    [class.is-target]="isTarget"
+                    role="group"
+                    [attr.aria-label]="label"
+                  >
+                    @for (segment of summary.segments; track segment.areaId) {
+                      @let width = isTarget ? (segment.target ?? 0) : segment.share * 100;
+                      @if (width > 0) {
+                        @let areaLabel = planner.trainingAreaLabel(segment.areaId);
+                        <span
+                          class="mesocycle-composition-segment"
+                          role="img"
+                          tabindex="0"
+                          [class.is-session-type-highlighted]="
+                            highlightedPhaseArea() === segment.areaId
+                          "
+                          [class.is-session-type-muted]="
+                            highlightedPhaseArea() !== undefined &&
+                            highlightedPhaseArea() !== segment.areaId
+                          "
+                          (mouseenter)="highlightedPhaseArea.set(segment.areaId)"
+                          (mouseleave)="highlightedPhaseArea.set(undefined)"
+                          (focus)="highlightedPhaseArea.set(segment.areaId)"
+                          (blur)="highlightedPhaseArea.set(undefined)"
+                          [style.width.%]="width"
+                          [style.--area-color]="planner.trainingAreaColor(segment.areaId)"
+                          [title]="
+                            isTarget ? areaLabel : areaLabel + ': ' + segment.minutes + ' min'
+                          "
+                          [attr.aria-label]="
+                            areaLabel +
+                            ': ' +
+                            (isTarget
+                              ? formatTargetPercent(width) + ' Prozent'
+                              : segment.minutes +
+                                ' Minuten, ' +
+                                formatTargetPercent(segment.percent) +
+                                ' Prozent')
+                          "
+                        ></span>
+                      }
+                    }
+                    <span class="mesocycle-composition-empty">{{
+                      isTarget ? 'Keine Sollanteile' : 'Keine Inhalte geplant'
+                    }}</span>
+                  </div>
                 }
               </div>
             } @empty {
@@ -713,7 +723,7 @@
               ><button class="primary" (click)="suggest()">Phasen vorschlagen</button>
             </div>
           </div>
-          <button (click)="tab.set('settings')">Planungseinstellungen öffnen</button>
+          <button (click)="navigate('settings')">Planungseinstellungen öffnen</button>
           @if (proposal()) {
             <div class="notice">
               Vorschau · Diese Phasen sind noch nicht übernommen. Du kannst alle Angaben ändern.
@@ -824,6 +834,53 @@
                       (ngModelChange)="proposal() ? null : changed()"
                   /></label>
                 </div>
+                <fieldset class="training-area-targets">
+                  <legend>Trainingsbereiche</legend>
+                  @for (target of trainingAreaRows(m); track target.trainingAreaId) {
+                    @let areaName = planner.trainingAreaLabel(target.trainingAreaId);
+                    @let targetInputId = 'area-target-' + m.id + '-' + target.trainingAreaId;
+                    <div class="training-area-target">
+                      <input
+                        #targetInput
+                        [id]="targetInputId"
+                        class="training-area-target-input"
+                        type="text"
+                        inputmode="decimal"
+                        [value]="target.value"
+                        [attr.aria-describedby]="
+                          trainingAreaError(m) ? 'area-target-error-' + m.id : null
+                        "
+                        (blur)="updateTrainingAreaTarget(m, target.trainingAreaId, targetInput)"
+                      />
+                      <label [for]="targetInputId">{{ areaName }} (%)</label>
+                      <button
+                        type="button"
+                        [attr.aria-label]="areaName + ' entfernen'"
+                        (click)="removeTrainingAreaTarget(m, target.trainingAreaId)"
+                      >
+                        Entfernen
+                      </button>
+                    </div>
+                  }
+                  @if (availableTargetAreas(m); as areas) {
+                    @if (areas.length) {
+                      <label>
+                        Trainingsbereich hinzufügen
+                        <select #areaSelect (change)="addTrainingAreaTarget(m, areaSelect)">
+                          <option value="">Bereich auswählen</option>
+                          @for (area of areas; track area.id) {
+                            <option [value]="area.id">{{ area.name }}</option>
+                          }
+                        </select>
+                      </label>
+                    }
+                  }
+                  @if (trainingAreaError(m); as error) {
+                    <p class="error" role="alert" [id]="'area-target-error-' + m.id">{{ error }}</p>
+                  } @else if (trainingAreaRows(m).length) {
+                    <p class="muted">Summe {{ formatTargetPercent(targetTotal(m)) }} %</p>
+                  }
+                </fieldset>
                 @if (!proposal()) {
                   <button (click)="startTimeline(m, 'split')">Teilen</button>
                   <button (click)="startTimeline(m, 'merge')">
@@ -922,7 +979,7 @@
           @if (proposal()) {
             <div class="actions">
               <button class="primary" (click)="acceptPhases()">Vorschlag übernehmen</button
-              ><button (click)="proposal.set(null)">Verwerfen</button>
+              ><button (click)="discardPhaseProposal()">Verwerfen</button>
             </div>
           }
         </section>

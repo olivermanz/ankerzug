@@ -204,6 +204,12 @@ unit types keep their UUIDs. Angular receives both catalogs in the workspace
 snapshot. **Trainingsbereiche** settings save six colors atomically with the
 workspace revision. Older workspaces start with the seeded area palette. The
 gray used for blocks without an area is a presentation color.
+The optional mesocycle field `trainingAreaTargets` stores an ordered list of
+`{ trainingAreaId, percent }` in the workspace document. Each catalog area may
+appear once. Targets accept 0 through 100 with up to two decimal places. They
+may sum to at most 100. Older documents and backups without the field have an
+empty list. Workspace autosave, backup and macrocycle exchange carry the field
+with the phase and require no format or SQLite schema change.
 
 Schema v11 introduced `content_category_refs.fk_category` as a foreign key to
 the unit type. The key combines owner kind, owner ID and block ID, so session,
@@ -617,13 +623,14 @@ applies phases, goals and assignments together through the existing revision-che
 workspace autosave. No IPC, schema or backup version changes are required.
 
 Dates are inclusive. Splitting keeps the original ID and goals on the first part,
-creates a new ID for the second, and copies all profile/description/compatibility
-metadata without interpreting legacy load values. Merging requires chronological
-neighbors with exactly adjacent dates, keeps all first-phase settings and ID, and
-transfers the second phase's goals and assigned sessions to the first. Insertion
-requires a gap before the next phase, leaves neighbors intact, and creates a grey
-VP1 phase with unknown load values. Deletion promotes scoped goals to macrocycle
-scope and initially leaves affected sessions unassigned.
+creates a new ID for the second, and copies profile, description, compatibility
+metadata and training-area targets. Legacy load values retain their original
+meaning. Merging requires chronological neighbors with exactly adjacent dates,
+keeps all first-phase settings and ID, and transfers the second phase's goals and
+assigned sessions to the first. Insertion requires a gap before the next phase,
+leaves neighbors intact, and creates a grey VP1 phase with unknown load values
+and an empty training-area target list. Deletion promotes scoped goals to
+macrocycle scope and initially leaves affected sessions unassigned.
 
 Other automatic assignments follow unique date matches; existing manual assignments
 remain selected when their phase survives. Every assignment is editable before
@@ -661,8 +668,14 @@ Phase totals include planned and completed sessions. Planned appointment duratio
 current session; an explicit planned arrow count takes precedence over content
 counts. Complete content counts are summed once; incomplete content counts retain
 partial totals and coverage, and no entries are distinct from a known zero.
-The overview additionally renders a static two-row summary for every mesocycle:
-metadata with inclusive duration and a composition bar weighted by block minutes.
+The overview shows metadata with inclusive duration and two stacked composition
+bars on the same 0–100% scale. The upper bar uses muted colors and the configured
+target shares. Unallocated target space stays empty. The lower bar uses the
+training area colors and shares of planned block minutes. Both bars follow the
+training area catalog order, with unassigned content last. Shares are available
+to assistive technology through segment labels. The editor validates target
+drafts on blur and blocks navigation while any draft is invalid. Autosave
+receives the changes to a phase once its targets are valid.
 It has no date-positioned elements and therefore does not restore the removed
 macrocycle timeline.
 Compatibility observations, original-plan snapshots, legacy 0-100 phase values

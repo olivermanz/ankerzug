@@ -346,6 +346,15 @@ Exercise these planning and compatibility scenarios in addition to the baseline 
    Save a ZIP backup, restore an older backup and then restore the new ZIP.
    Import a template containing a retired type and verify the current
    block category, preserved notes and new imported IDs.
+5. In a mesocycle, add Techniktraining and Taktiktraining at 0%. Enter 60% and
+   41%. Check that the sum error appears on blur and blocks the overview and
+   sidebar navigation. Lower the second target to 40%, then open the overview.
+   With 54 minutes of `ET` and 46 of `AHT`, verify a muted upper bar with target
+   shares of 60% and 40%, and a lower bar with planned shares of 54% and 46%.
+   Check that both bars follow the same catalog order even when targets are
+   added in reverse order, and that no percentages are printed on the bars.
+   Restart and verify both bars. Remove a target and verify the corresponding
+   share of the upper bar is unfilled.
 
 ### Individualtraining
 
