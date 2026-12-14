@@ -58,7 +58,7 @@ export function timelinePreview(cycle: MacroCycle, operation: TimelineOperation)
       )
         throw new Error('Der zweite Teil muss nach dem Beginn und spätestens am Ende starten.');
       const second = {
-        ...phase,
+        ...structuredClone(phase),
         id: id(),
         name: phase.name + ' – Teil 2',
         startDate: operation.date,
@@ -84,7 +84,7 @@ export function timelinePreview(cycle: MacroCycle, operation: TimelineOperation)
       replacement = phase.id;
       phases.splice(index + 1, 1);
       explanation =
-        'Der erste Mesozyklus behält Kennung, Name, Farbe, Profil, Zielwettkampf, Beschreibung und Prioritäten. Die Einstellungen des zweiten entfallen; seine Zuordnungen wechseln zum ersten. Inhalte und Vorlagen bleiben erhalten.';
+        'Der erste Mesozyklus behält Kennung, Name, Farbe, Profil, Trainingsbereichsziele, Zielwettkampf, Beschreibung und Prioritäten. Die Einstellungen des zweiten entfallen; seine Zuordnungen wechseln zum ersten. Inhalte und Vorlagen bleiben erhalten.';
       break;
     }
     case 'insert': {
@@ -108,6 +108,7 @@ export function timelinePreview(cycle: MacroCycle, operation: TimelineOperation)
         endDate: operation.endDate,
         type: 'VP1',
         color: 'grey',
+        trainingAreaTargets: [],
         legacyArrowCount: null,
         sequenceNumber: null,
         targetCompetitionId: null,

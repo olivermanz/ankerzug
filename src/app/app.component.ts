@@ -40,6 +40,7 @@ import {
   POLICIES,
   Session,
   Template,
+  TrainingAreaTarget,
   WEEKDAYS,
 } from './models';
 import {
@@ -71,6 +72,13 @@ import {
   mesocycleCompositions,
   SESSION_STATUS_LABELS,
 } from './planning-views';
+import { trainingAreaTargetError, trainingAreaTargetTotal } from './training-areas';
+
+interface TrainingAreaTargetDraft {
+  trainingAreaId: string;
+  value: string;
+}
+
 @Component({
   selector: 'app-root',
   standalone: true,
@@ -117,6 +125,7 @@ export class AppComponent implements OnInit {
   }
 
   protected openSettings(): void {
+    if (!this.finishTrainingAreaEdit()) return;
     this.settingsSection.set('general');
     this.tab.set('planning-template');
     this.selectedSession.set(null);
@@ -295,9 +304,109 @@ export class AppComponent implements OnInit {
     return filterSessions(c, this.filters, this.planner.trainingAreas(), this.planner.unitTypes());
   }
   openPhaseDetail(phase: MesoCycle): void {
+    if (!this.finishTrainingAreaEdit()) return;
     this.selectedPhaseId.set(phase.id);
     this.selectedSession.set(null);
     this.tab.set('phase-detail');
+  }
+  navigate(tab: string): void {
+    if (!this.finishTrainingAreaEdit()) return;
+    this.tab.set(tab);
+    this.selectedSession.set(null);
+  }
+
+  private readonly trainingAreaDrafts = new Map<
+    string,
+    {
+      rows: TrainingAreaTargetDraft[];
+      error: string;
+    }
+  >();
+  private readonly percentFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
+  formatTargetPercent(value: number): string {
+    return this.percentFormat.format(value);
+  }
+  trainingAreaRows(phase: MesoCycle): TrainingAreaTargetDraft[] {
+    return (
+      this.trainingAreaDrafts.get(phase.id)?.rows ??
+      (phase.trainingAreaTargets ?? []).map(({ trainingAreaId, percent }) => ({
+        trainingAreaId,
+        value: this.formatTargetPercent(percent),
+      }))
+    );
+  }
+  availableTargetAreas(phase: MesoCycle) {
+    const assigned = new Set(
+      this.trainingAreaRows(phase).map(({ trainingAreaId }) => trainingAreaId),
+    );
+    return this.planner.trainingAreas().filter(({ id }) => !assigned.has(id));
+  }
+  trainingAreaError(phase: MesoCycle): string {
+    return this.trainingAreaDrafts.get(phase.id)?.error ?? '';
+  }
+  targetTotal(phase: MesoCycle): number {
+    return trainingAreaTargetTotal(this.parseTrainingAreaRows(this.trainingAreaRows(phase)));
+  }
+  addTrainingAreaTarget(phase: MesoCycle, select: HTMLSelectElement): void {
+    const trainingAreaId = select.value;
+    select.value = '';
+    if (!this.availableTargetAreas(phase).some(({ id }) => id === trainingAreaId)) return;
+    this.commitTrainingAreaRows(phase, [
+      ...this.trainingAreaRows(phase),
+      { trainingAreaId, value: '0' },
+    ]);
+  }
+  removeTrainingAreaTarget(phase: MesoCycle, areaId: string): void {
+    this.commitTrainingAreaRows(
+      phase,
+      this.trainingAreaRows(phase).filter(({ trainingAreaId }) => trainingAreaId !== areaId),
+    );
+  }
+  updateTrainingAreaTarget(phase: MesoCycle, areaId: string, input: HTMLInputElement): void {
+    const rows = this.trainingAreaRows(phase).map((row) =>
+      row.trainingAreaId === areaId ? { ...row, value: input.value.trim() } : row,
+    );
+    this.commitTrainingAreaRows(phase, rows);
+    // Restore the normalized text even when the committed value did not change.
+    input.value =
+      this.trainingAreaRows(phase).find(({ trainingAreaId }) => trainingAreaId === areaId)?.value ??
+      '';
+  }
+  private parseTrainingAreaRows(rows: TrainingAreaTargetDraft[]): TrainingAreaTarget[] {
+    return rows.map(({ trainingAreaId, value }) => ({
+      trainingAreaId,
+      percent: /^\d+(?:[,.]\d{1,2})?$/.test(value) ? Number(value.replace(',', '.')) : NaN,
+    }));
+  }
+  private commitTrainingAreaRows(phase: MesoCycle, rows: TrainingAreaTargetDraft[]): void {
+    const targets = this.parseTrainingAreaRows(rows);
+    const error = trainingAreaTargetError(targets);
+    if (error) {
+      this.trainingAreaDrafts.set(phase.id, { rows, error });
+      return;
+    }
+    this.trainingAreaDrafts.delete(phase.id);
+    const previous = phase.trainingAreaTargets ?? [];
+    if (
+      previous.length === targets.length &&
+      previous.every(
+        (target, index) =>
+          target.trainingAreaId === targets[index].trainingAreaId &&
+          target.percent === targets[index].percent,
+      )
+    )
+      return;
+    phase.trainingAreaTargets = targets;
+    if (!this.proposal()) this.changed();
+  }
+  finishTrainingAreaEdit(): boolean {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLInputElement &&
+      active.classList.contains('training-area-target-input')
+    )
+      active.blur();
+    return !this.trainingAreaDrafts.size;
   }
   openSessionEditor(session: Session): void {
     this.selectedSession.set(session);
@@ -444,7 +553,10 @@ export class AppComponent implements OnInit {
       if (cycle?.id !== accepted.macrocycleId) return;
       this.preview.set(null);
       this.regeneration.set(null);
-      this.proposal.set(null);
+      if (!this.trainingAreaDrafts.size) this.proposal.set(null);
+      const livePhaseIds = new Set((this.proposal() ?? cycle.mesocycles).map(({ id }) => id));
+      for (const id of this.trainingAreaDrafts.keys())
+        if (!livePhaseIds.has(id)) this.trainingAreaDrafts.delete(id);
       this.timeline.set(null);
       const liveSessions = new Map(cycle.sessions.map((session) => [session.id, session]));
       const selected = this.selectedSession();
@@ -475,6 +587,7 @@ export class AppComponent implements OnInit {
     const appWindow = getCurrentWindow();
     await appWindow.onCloseRequested(async (event) => {
       event.preventDefault();
+      if (!this.finishTrainingAreaEdit()) return;
       try {
         await this.planner.settled();
         await appWindow.destroy();
@@ -489,7 +602,10 @@ export class AppComponent implements OnInit {
     });
   }
   @HostListener('window:beforeunload', ['$event']) beforeUnload(event: BeforeUnloadEvent): void {
-    if (this.planner.ready() && this.planner.status() !== 'saved') {
+    if (
+      !this.finishTrainingAreaEdit() ||
+      (this.planner.ready() && this.planner.status() !== 'saved')
+    ) {
       event.preventDefault();
       event.returnValue = '';
     }
@@ -506,6 +622,7 @@ export class AppComponent implements OnInit {
     this.templatePreview.set(null);
   }
   open(c: MacroCycle): void {
+    if (!this.finishTrainingAreaEdit()) return;
     this.contentPreview.set(null);
     this.regeneration.set(null);
     this.timeline.set(null);
@@ -522,6 +639,7 @@ export class AppComponent implements OnInit {
     this.templatePreview.set(null);
   }
   create(): void {
+    if (!this.finishTrainingAreaEdit()) return;
     this.timeline.set(null);
     this.timelinePhaseId = '';
     this.regeneration.set(null);
@@ -557,6 +675,7 @@ export class AppComponent implements OnInit {
     this.planner.changed();
   }
   suggest(): void {
+    if (!this.finishTrainingAreaEdit()) return;
     const c = this.cycle();
     if (!c) return;
     try {
@@ -568,6 +687,7 @@ export class AppComponent implements OnInit {
     }
   }
   acceptPhases(): void {
+    if (!this.finishTrainingAreaEdit()) return;
     const c = this.cycle();
     const proposal = this.proposal();
     if (!c || !proposal) return;
@@ -586,6 +706,9 @@ export class AppComponent implements OnInit {
     }
     this.proposal.set(null);
     this.changed();
+  }
+  discardPhaseProposal(): void {
+    if (this.finishTrainingAreaEdit()) this.proposal.set(null);
   }
   timeline = signal<TimelinePreview | null>(null);
   readonly timelineError = signal('');
@@ -667,6 +790,7 @@ export class AppComponent implements OnInit {
     }
   }
   applyTimeline(): void {
+    if (!this.finishTrainingAreaEdit()) return;
     this.tryAction(() => {
       this.planner.applyTimeline(this.cycle()!, this.timeline()!);
       this.timeline.set(null);
@@ -914,6 +1038,7 @@ export class AppComponent implements OnInit {
     }
   }
   async reload(): Promise<void> {
+    if (!this.finishTrainingAreaEdit()) return;
     if (
       this.planner.ready() &&
       !confirm('Ungespeicherte Eingaben verwerfen und den gespeicherten Stand neu laden?')

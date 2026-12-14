@@ -37,6 +37,10 @@ pub fn default_colors() -> Colors {
         .collect()
 }
 
+pub fn exists(id: &str) -> bool {
+    AREAS.iter().any(|area| area.id == id)
+}
+
 pub fn valid_colors(colors: &Colors) -> bool {
     colors.len() == AREAS.len()
         && AREAS.iter().all(|area| {

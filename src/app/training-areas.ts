@@ -2,6 +2,7 @@ import {
   Content,
   TRAINING_AREAS,
   TrainingArea,
+  TrainingAreaTarget,
   UNASSIGNED_TRAINING_AREA,
   UNIT_TYPES,
   UnitType,
@@ -16,6 +17,33 @@ export function currentUnitType(code: string): string {
 }
 
 const unitCodes = new Map(UNIT_TYPES.map((type) => [type.code, type.trainingAreaId]));
+
+function validTrainingAreaPercent(percent: number): boolean {
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return false;
+  const hundredths = percent * 100;
+  return Math.abs(hundredths - Math.round(hundredths)) < 1e-9;
+}
+
+export function trainingAreaTargetTotal(targets: readonly TrainingAreaTarget[]): number {
+  return targets.reduce((sum, { percent }) => sum + Math.round(percent * 100), 0) / 100;
+}
+
+export function trainingAreaTargetError(targets: TrainingAreaTarget[] | undefined): string {
+  if (targets === undefined) return '';
+  if (
+    !Array.isArray(targets) ||
+    targets.some((target) => !target || !validTrainingAreaPercent(target.percent))
+  )
+    return 'Gib für jeden Trainingsbereich einen Zielwert von 0 bis 100 % mit höchstens zwei Nachkommastellen ein.';
+  if (
+    new Set(targets.map(({ trainingAreaId }) => trainingAreaId)).size !== targets.length ||
+    targets.some(({ trainingAreaId }) => !TRAINING_AREAS.some(({ id }) => id === trainingAreaId))
+  )
+    return 'Jeder Trainingsbereich darf nur einmal ausgewählt werden.';
+  if (trainingAreaTargetTotal(targets) > 100)
+    return 'Die Zielwerte eines Mesozyklus dürfen zusammen höchstens 100 % ergeben.';
+  return '';
+}
 
 export function contentComposition(
   contents: readonly Content[],
