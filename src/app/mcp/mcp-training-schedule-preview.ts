@@ -3,7 +3,6 @@ import {
   MAX_INTEGER,
   PHASES,
   SCHEDULE_REASON_TEXT,
-  SESSION_TYPES,
   id,
   type MacroCycle,
   type Occurrence,
@@ -20,6 +19,7 @@ import {
   validDate,
   validateCycle,
 } from '../planning';
+import { leadingTrainingAreas } from '../training-areas';
 import { PlanningPreviewError, samePlanValue } from '../planning-acceptance';
 import { applyRegeneration, regenerationChoices, regenerationPreview } from '../regeneration';
 import type { PlanningAccess, PlanningPreviewStore } from './mcp-planning-previews';
@@ -31,7 +31,11 @@ const rowOverride = z.strictObject({
   choice: choice.optional(),
   mesocycleId: z.string().min(1).nullable().optional(),
   durationMinutes: z.int().min(1).max(MAX_INTEGER).optional(),
-  sessionType: z.string().min(1).optional(),
+  sessionType: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Veraltetes Kompatibilitätsfeld für ältere Clients.'),
 });
 
 export const trainingSchedulePreviewSchema = z
@@ -98,7 +102,7 @@ function collectDecisions(
   const phases = new Map(cycle.mesocycles.map(({ id, type }) => [id, type]));
   const supplied = new Set<string>();
   for (const decision of overrides) {
-    const { rowId, choice, mesocycleId, durationMinutes, sessionType } = decision;
+    const { rowId, choice, mesocycleId, durationMinutes } = decision;
     const entry = entries.get(rowId);
     if (!entry || supplied.has(rowId))
       throw new PlanningPreviewError(
@@ -117,15 +121,9 @@ function collectDecisions(
       throw new PlanningPreviewError(
         'Benutzerdefinierte Phasentypen erfordern die Freigabe der Planungstexte.',
       );
-    if (entry.change && (durationMinutes !== undefined || sessionType !== undefined))
+    if (entry.change && durationMinutes !== undefined)
       throw new PlanningPreviewError(
-        'Dauer und Einheitentyp können hier nur bei der ersten Erzeugung geändert werden.',
-      );
-    if (sessionType !== undefined && !SESSION_TYPES.includes(sessionType))
-      throw new PlanningPreviewError(
-        access.shareArcherNames
-          ? 'Der Einheitentyp steht für Terminplanung nicht zur Verfügung.'
-          : 'Benutzerdefinierte Einheitentypen erfordern die Freigabe der Planungstexte.',
+        'Die Dauer kann hier nur bei der ersten Erzeugung geändert werden.',
       );
     const merged = { ...current.get(rowId), ...decision };
     if (entry.change && mesocycleId !== undefined) {
@@ -161,7 +159,6 @@ function activeRow(
         ...occurrence,
         selected: decision?.choice ? decision.choice === 'apply' : occurrence.selected,
         duration: decision?.durationMinutes ?? occurrence.duration,
-        sessionType: decision?.sessionType ?? occurrence.sessionType,
         mesoCycleId,
         profile: suggested ?? openProfile,
         applyProfile: !!suggested && acceptSuggestedProfile,
@@ -231,10 +228,6 @@ function projectRow(
     (choice === 'keep' && !!before && before.status !== 'cancelled' && before.status !== 'moved');
   const phaseId = initial?.mesoCycleId ?? after?.mesoCycleId ?? null;
   const phaseCandidateIds = source?.phaseCandidateIds ?? [];
-  const sessionType =
-    initial?.sessionType ?? after?.sessionType ?? before?.sessionType ?? source?.sessionType;
-  const visibleType = (type: string | undefined) =>
-    type && (sharePlanningText || SESSION_TYPES.includes(type)) ? type : undefined;
   const kept = choice === 'keep' ? before : null;
   const reasonCodes = change?.reasonCodes ?? [
     ...(source?.reasonCodes ?? []),
@@ -250,7 +243,8 @@ function projectRow(
     choice,
     allowedChoices: allowedChoices(entry),
     canChooseMesocycle: allowedChoices(entry).includes('apply'),
-    canEditDurationAndType: !!initial,
+    canEditDuration: !!initial,
+    canEditDurationAndType: false,
     selected,
     reduced: choice === 'keep' && before ? before.reduced : (source?.reduced ?? false),
     savedExclusion: reasonCodes.includes('savedExclusion'),
@@ -261,7 +255,9 @@ function projectRow(
     proposedDurationMinutes: initial?.duration ?? after?.plannedDuration ?? null,
     effectiveDate: kept?.date ?? (selected ? date : null),
     effectiveStartTime: kept?.startTime ?? (selected ? startTime : null),
-    effectiveSessionType: visibleType(kept?.sessionType ?? (selected ? sessionType : undefined)),
+    effectiveLeadingTrainingAreas: leadingTrainingAreas(
+      (kept ?? (selected ? after : null))?.contents ?? [],
+    ).map(({ id, name }) => ({ id, name })),
     suggestedProfile: suggested,
     plannedProfile: kept
       ? sessionProfile(kept)
@@ -294,7 +290,10 @@ function projectRow(
             date: before.date,
             startTime: before.startTime,
             status: before.status,
-            sessionType: visibleType(before.sessionType),
+            leadingTrainingAreas: leadingTrainingAreas(before.contents).map(({ id, name }) => ({
+              id,
+              name,
+            })),
             mesocycleId: before.mesoCycleId,
             plannedProfile: sessionProfile(before),
             ...(sharePlanningText ? { sessionName: before.name } : {}),
@@ -302,7 +301,6 @@ function projectRow(
         }
       : {}),
     ...(sharePlanningText ? { slotName: source?.slotName ?? slot?.name } : {}),
-    sessionType: visibleType(sessionType),
     reasons: [...new Set(reasonCodes)].map((code) => ({ code, text: SCHEDULE_REASON_TEXT[code] })),
     ...(change ? { explanation: change.reason } : {}),
   };

@@ -10,7 +10,6 @@ import {
   generatePreview,
   generationBaseline,
   isManualSession,
-  sessionProfile,
   validateCycle,
 } from './planning';
 
@@ -112,67 +111,51 @@ export function regenerationPreview(cycle: MacroCycle): RegenerationPreview {
     }
     const protectedValue = protectedSession(cycle, before);
     if (!occurrence.selected) {
+      const protectFromRemoval = protectedValue || before.contents.length > 0;
       rows.push({
         key: occurrence.key,
         sourceOccurrence: occurrence,
         reasonCodes: [
           ...occurrence.reasonCodes,
           'temporarySuppression',
-          ...(protectedValue ? ['protectedSession' as const] : []),
+          ...(protectFromRemoval ? ['protectedSession' as const] : []),
         ],
-        kind: protectedValue ? 'conflict' : 'remove',
+        kind: protectFromRemoval ? 'conflict' : 'remove',
         before: structuredClone(before),
         after: null,
         reason:
           'Sonderzeitraum deaktiviert diesen Termin.' +
-          (protectedValue ? ' ' + SCHEDULE_REASON_TEXT.protectedSession : ''),
-        choice: protectedValue ? 'unresolved' : 'remove',
+          (protectFromRemoval ? ' ' + SCHEDULE_REASON_TEXT.protectedSession : ''),
+        choice: protectFromRemoval ? 'unresolved' : 'remove',
         canApply: false,
       });
       continue;
     }
-    let after: Session;
-    if (protectedValue) after = scheduling(before, generated);
-    else {
-      after = {
-        ...structuredClone(before),
-        ...generationBaseline(generated),
-        ...sessionProfile(before),
-      };
-      // Retain content IDs unless changing to/from a non-archery default.
-      if (before.contents.length === generated.contents.length)
-        after.contents = structuredClone(before.contents);
-    }
+    const after = scheduling(before, generated);
     const changed = !same(generationBaseline(before), generationBaseline(after));
-    const typeConflict = protectedValue && before.sessionType !== generated.sessionType;
     after.generationBaseline = generationBaseline(after);
     rows.push({
       key: occurrence.key,
       sourceOccurrence: occurrence,
       reasonCodes: [
         ...occurrence.reasonCodes,
-        changed || typeConflict
-          ? protectedValue
-            ? 'protectedSession'
-            : 'sourceChanged'
-          : 'unchanged',
+        changed ? (protectedValue ? 'protectedSession' : 'sourceChanged') : 'unchanged',
       ],
-      kind: changed || typeConflict ? (protectedValue ? 'conflict' : 'update') : 'unchanged',
+      kind: changed ? (protectedValue ? 'conflict' : 'update') : 'unchanged',
       before: structuredClone(before),
       after,
-      reason:
-        changed || typeConflict
-          ? protectedValue
-            ? 'Trainerentscheidung, Durchführungsdaten, Ziel oder fehlender Generierungsstand: bewusst beibehalten. Nur Termin und Zuordnung können übernommen werden; Inhalte und Schwerpunkt bleiben erhalten.'
-            : SCHEDULE_REASON_TEXT.sourceChanged
-          : SCHEDULE_REASON_TEXT.unchanged,
-      choice: changed || typeConflict ? (protectedValue ? 'unresolved' : 'apply') : 'keep',
+      reason: changed
+        ? protectedValue
+          ? 'Trainerentscheidung, Durchführungsdaten, Ziel oder fehlender Generierungsstand: bewusst beibehalten. Nur Termin und Zuordnung können übernommen werden; Inhalte bleiben erhalten.'
+          : SCHEDULE_REASON_TEXT.sourceChanged
+        : SCHEDULE_REASON_TEXT.unchanged,
+      choice: changed ? (protectedValue ? 'unresolved' : 'apply') : 'keep',
       canApply: !recorded(before),
     });
   }
   for (const before of existing.values()) {
     const detached = before.sourceTrainingSlotId === null;
-    const protectedValue = protectedSession(cycle, before);
+    const protectedValue = protectedSession(cycle, before) || before.contents.length > 0;
     rows.push({
       key: before.occurrenceKey,
       sourceOccurrence: null,

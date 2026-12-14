@@ -28,7 +28,6 @@ import {
 import { FormsModule } from '@angular/forms';
 import { DateFieldComponent } from './shared/date-field.component';
 import {
-  OTHER_CONTENT_TYPE,
   MESOCYCLE_COLORS,
   mainCompetition,
   SpecialPeriod,
@@ -40,7 +39,6 @@ import {
   PERIOD_TYPES,
   POLICIES,
   Session,
-  SessionType,
   Template,
   WEEKDAYS,
 } from './models';
@@ -68,7 +66,6 @@ import { PlannerService } from './planner.service';
 import { PlanningViewsComponent } from './planning-views.component';
 import {
   contentComposition,
-  ContentCompositionType,
   emptySessionFilters,
   filterSessions,
   mesocycleCompositions,
@@ -209,22 +206,17 @@ export class AppComponent implements OnInit {
     return this.planner.contentTypeLabel(category);
   }
   contentComposition(contents: readonly Content[]) {
-    return contentComposition(contents, this.sessionTypes);
+    return contentComposition(contents, this.planner.trainingAreas(), this.planner.unitTypes());
   }
-  readonly highlightedContentType = signal<ContentCompositionType | null>(null);
-  contentTypeColor(type: ContentCompositionType): string {
-    return type === OTHER_CONTENT_TYPE
-      ? '#6b7280'
-      : this.planner.workspace().sessionTypeColors![type];
-  }
+  readonly highlightedContentArea = signal<string | null | undefined>(undefined);
+  readonly highlightedPhaseArea = signal<string | null | undefined>(undefined);
   readonly detailedWarnings = detailedWarnings;
-  get sessionTypeLabels() {
-    return this.planner.sessionTypeLabels();
-  }
   mesocycleCompositions(cycle: MacroCycle) {
-    return mesocycleCompositions(cycle, this.sessionTypes);
+    return mesocycleCompositions(cycle, this.planner.trainingAreas(), this.planner.unitTypes());
   }
-  readonly highlightedSessionType = signal<SessionType | null>(null);
+  phaseLegendIds(): (string | null)[] {
+    return [...this.planner.trainingAreas().map(({ id }) => id), null];
+  }
   configureReduction(c: MacroCycle, p: SpecialPeriod, enabled: boolean): void {
     p.retainedSlotIds = enabled ? c.slots.map((s) => s.id) : null;
     this.changed();
@@ -240,9 +232,6 @@ export class AppComponent implements OnInit {
     const previous = mainCompetition(c).date;
     mainCompetition(c).date = value;
     this.targetDateChanged(c, previous);
-  }
-  get sessionTypes() {
-    return this.planner.sessionTypes();
   }
   readonly mainCompetition = mainCompetition;
   readonly previousSession = previousSession;
@@ -303,7 +292,7 @@ export class AppComponent implements OnInit {
   readonly sessionStatuses = Object.entries(SESSION_STATUS_LABELS);
   readonly sessionStatusLabels = SESSION_STATUS_LABELS;
   filteredSessions(c: MacroCycle): Session[] {
-    return filterSessions(c, this.filters);
+    return filterSessions(c, this.filters, this.planner.trainingAreas(), this.planner.unitTypes());
   }
   openPhaseDetail(phase: MesoCycle): void {
     this.selectedPhaseId.set(phase.id);
@@ -368,7 +357,6 @@ export class AppComponent implements OnInit {
     date: '',
     startTime: '',
     plannedDuration: null,
-    sessionType: null,
   };
   readonly savingManualSession = signal(false);
   readonly manualSaveError = signal('');
