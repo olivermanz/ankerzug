@@ -31,12 +31,6 @@ export class TemplatesComponent {
   contentTypeLabel(category: string): string {
     return this.planner.contentTypeLabel(category);
   }
-  get sessionTypes() {
-    return this.planner.sessionTypes();
-  }
-  get sessionTypeLabels() {
-    return this.planner.sessionTypeLabels();
-  }
   readonly gameForms = gameForms;
   readonly offset = formatOffset;
 

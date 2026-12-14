@@ -1,6 +1,5 @@
 use crate::{
     models::Workspace,
-    session_types::SessionTypeDefinition,
     storage::{Result, content_blocks_with_owner, stored},
 };
 use rusqlite::{Connection, params};
@@ -41,17 +40,29 @@ pub fn canonical_code(code: &str) -> &str {
     }
 }
 
-fn expected_refs(workspace: &Workspace, catalog: &[SessionTypeDefinition]) -> CategoryRefs {
-    let ids_by_code: HashMap<_, _> = catalog
-        .iter()
-        .map(|entry| (entry.code.as_str(), entry.id.as_str()))
-        .collect();
+static RETIRED_CODES: std::sync::LazyLock<HashMap<String, String>> =
+    std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../src/app/retired-unit-types.json"))
+            .expect("valid bundled unit type mapping")
+    });
+
+/// Apply the historical alias conversion before consolidating retired unit types.
+pub fn current_code(code: &str) -> &str {
+    let code = canonical_code(code);
+    RETIRED_CODES.get(code).map_or(code, String::as_str)
+}
+
+fn expected_refs<'a>(
+    workspace: &Workspace,
+    catalog: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> CategoryRefs {
+    let ids_by_code: HashMap<_, _> = catalog.into_iter().collect();
     content_blocks_with_owner(workspace)
         .map(|(kind, owner, block)| {
             (
                 (kind.into(), owner.into(), block.id.clone()),
                 ids_by_code
-                    .get(canonical_code(&block.category))
+                    .get(block.category.as_str())
                     .map(|id| (*id).into()),
             )
         })
@@ -68,10 +79,10 @@ fn load(connection: &Connection) -> Result<CategoryRefs> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn verify(
+pub fn verify<'a>(
     connection: &Connection,
     workspace: &Workspace,
-    catalog: &[SessionTypeDefinition],
+    catalog: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<()> {
     if load(connection)? != expected_refs(workspace, catalog) {
         return Err(stored(
@@ -81,10 +92,10 @@ pub fn verify(
     Ok(())
 }
 
-pub fn replace_changed(
+pub fn replace_changed<'a>(
     connection: &Connection,
     workspace: &Workspace,
-    catalog: &[SessionTypeDefinition],
+    catalog: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<()> {
     let mut previous = load(connection)?;
     let mut upsert = connection.prepare(

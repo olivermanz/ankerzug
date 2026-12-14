@@ -1,8 +1,17 @@
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { DEFAULT_CATEGORY_CATALOG, PERIOD_TYPES, PHASES, phaseFor, POLICIES } from '../models';
+import {
+  DEFAULT_SESSION_TYPES,
+  TRAINING_AREAS,
+  UNIT_TYPES,
+  PERIOD_TYPES,
+  PHASES,
+  phaseFor,
+  POLICIES,
+} from '../models';
 import type { Content, MacroCycle, Snapshot } from '../models';
 import { localDate, plannedArrowTotals, sessionProfile, validDate } from '../planning';
+import { leadingTrainingAreas } from '../training-areas';
 import { projectTrainingSlot } from './mcp-macrocycle-preview';
 
 const date = z.iso.date().refine(validDate, 'Expected a real calendar date in YYYY-MM-DD format.');
@@ -98,7 +107,7 @@ export function registerPlanningTools(
     macrocycleId: cycle.id,
     ...privateFields({ macrocycleName: cycle.name }),
   });
-  const publicCategories = new Map(DEFAULT_CATEGORY_CATALOG.map(({ code, name }) => [code, name]));
+  const publicCategories = new Map(UNIT_TYPES.map(({ code, name }) => [code, name]));
   const visiblePhase = (type: string) =>
     shareArcherNames || Object.hasOwn(PHASES, type) ? type : undefined;
   const sessionTypeFilter = z
@@ -106,13 +115,22 @@ export function registerPlanningTools(
     .trim()
     .min(1)
     .optional()
-    .describe('Kürzel des Einheitentyps, z. B. ET für Elementetraining.');
+    .describe('Veralteter Filter nach dem gespeicherten historischen Typ.');
+  const trainingAreaFilter = z
+    .string()
+    .uuid()
+    .optional()
+    .describe('UUID eines führenden Trainingsbereichs.');
+  const legacyNames = new Map(DEFAULT_SESSION_TYPES.map(({ code, name }) => [code, name]));
 
   function contentProjection(snapshot: Snapshot) {
-    const categories =
-      shareArcherNames && snapshot.sessionTypes
-        ? new Map(snapshot.sessionTypes.map(({ code, name }) => [code, name]))
-        : publicCategories;
+    const types = shareArcherNames ? (snapshot.unitTypes ?? UNIT_TYPES) : UNIT_TYPES;
+    const areas = shareArcherNames ? (snapshot.trainingAreas ?? TRAINING_AREAS) : TRAINING_AREAS;
+    const categories = new Map(types.map(({ code, name }) => [code, name]));
+    const leading = (contents: readonly Content[]) =>
+      leadingTrainingAreas(contents, areas, types).map(({ id, name }) => ({ id, name }));
+    const visibleLegacyCode = (code: string) =>
+      shareArcherNames || legacyNames.has(code) ? code : undefined;
     const visibleCode = (code: string) =>
       shareArcherNames || publicCategories.has(code) ? code : undefined;
     const games = new Map(
@@ -135,7 +153,7 @@ export function registerPlanningTools(
         notes: block.notes,
       }),
     });
-    return { categories, visibleCode, games, projectBlock };
+    return { categories, visibleLegacyCode, games, projectBlock, leading };
   }
 
   function register<Args extends Query>(
@@ -263,6 +281,7 @@ export function registerPlanningTools(
     querySchema.extend({
       status: z.enum(['planned', 'completed', 'cancelled', 'moved']).optional(),
       sessionType: sessionTypeFilter,
+      trainingAreaId: trainingAreaFilter,
       individuallyPlanned: z
         .boolean()
         .optional()
@@ -279,7 +298,8 @@ export function registerPlanningTools(
         ),
     }),
     (snapshot, query) => {
-      const { categories, visibleCode, games, projectBlock } = contentProjection(snapshot);
+      const { categories, visibleLegacyCode, games, projectBlock, leading } =
+        contentProjection(snapshot);
       const terms = query.search ? searchText(query.search).split(/\s+/) : [];
       return listEntries(
         snapshot,
@@ -294,15 +314,20 @@ export function registerPlanningTools(
               return false;
             if (
               query.sessionType &&
-              searchText(visibleCode(session.sessionType) ?? '') !== searchText(query.sessionType)
+              searchText(visibleLegacyCode(session.sessionType) ?? '') !==
+                searchText(query.sessionType)
             )
+              return false;
+            const areas = leading(session.contents);
+            if (query.trainingAreaId && !areas.some(({ id }) => id === query.trainingAreaId))
               return false;
             if (!terms.length) return true;
             const text = searchText(
               [
                 session.name,
                 session.sessionType,
-                categories.get(session.sessionType),
+                legacyNames.get(session.sessionType),
+                ...areas.map(({ name }) => name),
                 session.notes,
                 ...session.contents.flatMap((block) => [
                   block.category,
@@ -328,8 +353,10 @@ export function registerPlanningTools(
           mesocycleId: session.mesoCycleId,
           status: session.status,
           individuallyPlanned: session.individuallyPlanned,
-          sessionType: visibleCode(session.sessionType),
-          sessionTypeLabel: categories.get(session.sessionType) ?? visibleCode(session.sessionType),
+          sessionType: visibleLegacyCode(session.sessionType),
+          leadingTrainingAreas: leading(session.contents),
+          sessionTypeLabel:
+            legacyNames.get(session.sessionType) ?? visibleLegacyCode(session.sessionType),
           reduced: session.reduced,
           volume: session.volume,
           intensity: session.intensity,
@@ -356,19 +383,24 @@ export function registerPlanningTools(
 
   register(
     'list_training_templates',
-    'Liest gespeicherte Trainingseinheit-Vorlagen in Bibliotheksreihenfolge mit Einheitentyp, Standarddauer in Minuten und Trainingsblöcken. Die Vorlagenbibliothek gilt für alle Makrozyklen.',
-    paginationSchema.extend({ sessionType: sessionTypeFilter }),
+    'Liest gespeicherte Trainingseinheit-Vorlagen in Bibliotheksreihenfolge mit führenden Trainingsbereichen, Standarddauer in Minuten und Trainingsblöcken. Die Vorlagenbibliothek gilt für alle Makrozyklen.',
+    paginationSchema.extend({ sessionType: sessionTypeFilter, trainingAreaId: trainingAreaFilter }),
     (snapshot, query) => {
-      const { categories, visibleCode, projectBlock } = contentProjection(snapshot);
+      const { visibleLegacyCode, projectBlock, leading } = contentProjection(snapshot);
       const type = query.sessionType ? searchText(query.sessionType) : undefined;
       const templates = snapshot.workspace.templates.filter(
         (template) =>
-          type === undefined || searchText(visibleCode(template.sessionType) ?? '') === type,
+          (type === undefined ||
+            searchText(visibleLegacyCode(template.sessionType) ?? '') === type) &&
+          (!query.trainingAreaId ||
+            leading(template.contents).some(({ id }) => id === query.trainingAreaId)),
       );
       return page(templates, query, (template) => ({
         id: template.id,
-        sessionType: visibleCode(template.sessionType),
-        sessionTypeLabel: categories.get(template.sessionType) ?? visibleCode(template.sessionType),
+        sessionType: visibleLegacyCode(template.sessionType),
+        leadingTrainingAreas: leading(template.contents),
+        sessionTypeLabel:
+          legacyNames.get(template.sessionType) ?? visibleLegacyCode(template.sessionType),
         defaultDuration: template.defaultDuration,
         ...privateFields({ name: template.name, description: template.description }),
         contents: template.contents.map(projectBlock),

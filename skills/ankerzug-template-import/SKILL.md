@@ -27,7 +27,7 @@ conversion; do not reconstruct the schema from memory.
 2. Identify each distinct session and create one template per session. Preserve
    exercise order, trainer choices and meaningful free text. Do not insert
    exercises, warm-ups, cooldowns or pauses that the source or user did not request.
-3. Check that the training focus (Schwerpunkt), total duration and each block
+3. Check that the total duration and each block
    duration can be determined. Ask concise, bundled questions for missing or ambiguous mandatory
    information before delivering a final import. Do not infer timings from arrow
    counts or repetitions or silently round fractional minutes. A single block can

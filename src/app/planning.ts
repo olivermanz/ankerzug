@@ -30,17 +30,11 @@ import {
   Occurrence,
   ScheduleReasonCode,
   Session,
-  SessionType,
+  UNIT_TYPE_CODES,
   Template,
   Workspace,
 } from './models';
 const DAY = 86400000;
-const phaseSessionTypes = new Map<PhaseType, SessionType>([
-  ['VP1', 'ET'],
-  ['VP2', 'KNT'],
-  ['WP', 'BAT'],
-  ['UWV', 'ZPT'],
-]);
 export function validDate(date: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '0001-01-01') return false;
   const time = Date.parse(date + 'T00:00:00Z');
@@ -50,7 +44,7 @@ export function individualTrainingTaskError(task: IndividualTrainingTaskDraft): 
   if (!validIndividualTrainingId(task.id)) return 'Ungültige Kennung der Aufgabe.';
   if (typeof task.title !== 'string' || !task.title.trim()) return 'Bitte einen Titel eingeben.';
   if (Array.from(task.title).length > 120) return 'Der Titel darf höchstens 120 Zeichen enthalten.';
-  if (!task.sessionType || !SESSION_TYPES.includes(task.sessionType))
+  if (!task.sessionType || !UNIT_TYPE_CODES.includes(task.sessionType))
     return 'Bitte einen Einheitentyp auswählen.';
   if (!Object.hasOwn(INDIVIDUAL_TRAINING_STATUS_LABELS, task.status))
     return 'Bitte einen gültigen Aufgabenstatus auswählen.';
@@ -296,7 +290,6 @@ export interface ManualSessionDraft {
   date: string;
   startTime: string;
   plannedDuration: number | null;
-  sessionType: SessionType | null;
 }
 
 export function manualSessionDraft(cycle: MacroCycle, today = localDate()): ManualSessionDraft {
@@ -305,7 +298,6 @@ export function manualSessionDraft(cycle: MacroCycle, today = localDate()): Manu
     date: containsDate(cycle, today) ? today : cycle.startDate,
     startTime: '',
     plannedDuration: null,
-    sessionType: null,
   };
 }
 
@@ -318,8 +310,6 @@ export function manualSessionErrors(
   if (!validTime(draft.startTime)) errors.startTime = 'Bitte eine gültige Startzeit eingeben.';
   if (draft.plannedDuration === null || !integer(draft.plannedDuration, 1))
     errors.plannedDuration = 'Bitte eine positive Dauer in ganzen Minuten eingeben.';
-  if (draft.sessionType === null || !SESSION_TYPES.includes(draft.sessionType))
-    errors.sessionType = 'Bitte einen Schwerpunkt auswählen.';
   return errors;
 }
 
@@ -377,7 +367,7 @@ function newSession(
 export function createManualSession(cycle: MacroCycle, draft: ManualSessionDraft): Session {
   const errors = manualSessionErrors(draft);
   const error = Object.values(errors)[0];
-  if (error || draft.plannedDuration === null || draft.sessionType === null) throw new Error(error);
+  if (error || draft.plannedDuration === null) throw new Error(error);
   const phases = cycle.mesocycles.filter((phase) => containsDate(phase, draft.date));
   const sessionId = id();
   return newSession(
@@ -386,7 +376,7 @@ export function createManualSession(cycle: MacroCycle, draft: ManualSessionDraft
       ...draft,
       name: draft.name.trim(),
       plannedDuration: draft.plannedDuration,
-      sessionType: draft.sessionType,
+      sessionType: 'BAT',
       mesoCycleId: phases.length === 1 ? phases[0].id : null,
     },
     manualOccurrenceKey(sessionId),
@@ -437,13 +427,8 @@ export function generatePreview(
         (period) => period.retainedSlotIds !== null && !period.retainedSlotIds.includes(slot.id),
       );
       const ambiguous = phases.length > 1;
-      const sessionType =
-        phases.length === 1
-          ? (phaseSessionTypes.get(phases[0].type) ?? slot.sessionType)
-          : slot.sessionType;
       const defaultPlan = {
         duration,
-        sessionType,
         mesoCycleId: phases.length === 1 ? phases[0].id : null,
         selected: !suspended && !filtered,
       };
@@ -495,7 +480,7 @@ export function acceptPreview(cycle: MacroCycle, rows: Occurrence[]): void {
         plannedDuration: row.duration,
         name: row.slotName,
         mesoCycleId: row.mesoCycleId,
-        sessionType: row.sessionType,
+        sessionType: 'BAT',
       },
       row.key,
       row.slotId,
@@ -505,10 +490,7 @@ export function acceptPreview(cycle: MacroCycle, rows: Occurrence[]): void {
     session.manuallyModified =
       !row.defaultPlan.selected ||
       row.duration !== row.defaultPlan.duration ||
-      row.sessionType !== row.defaultPlan.sessionType ||
       row.mesoCycleId !== row.defaultPlan.mesoCycleId;
-    if (!['AT', 'MT', 'M-T'].includes(row.sessionType))
-      session.contents.push(newContent(0, 30, 'Aufwärmen und Einschießen'));
     session.generationBaseline = generationBaseline(session);
     cycle.sessions.push(session);
     existing.add(row.key);
@@ -591,7 +573,6 @@ export function applyTemplate(
       id: id(),
       startOffsetMinutes: c.startOffsetMinutes + offset,
     }));
-    session.sessionType = template.sessionType;
     session.areas = [...template.areas];
     session.contents = mode === 'append' ? [...session.contents, ...contents] : contents;
     sequenceContents(session.contents);
@@ -956,7 +937,7 @@ export function summarize(sessions: Session[]) {
     count: planned.length,
     completed: actual.length,
     cancelled: planned.filter((s) => s.status === 'cancelled').length,
-    simulations: planned.filter((s) => s.sessionType === 'LK').length,
+    simulations: planned.filter(hasCompetitionBlock).length,
     plannedDuration: sum(planned, (s) => sessionDuration(s)),
     actualDuration: sum(
       actual,
@@ -983,6 +964,14 @@ export function summarize(sessions: Session[]) {
     ),
   };
 }
+export function activePlannedSession(session: Session): boolean {
+  return session.status === 'planned' || session.status === 'completed';
+}
+
+function hasCompetitionBlock(session: Session): boolean {
+  return session.contents.some((block) => block.category === 'WKT' && block.durationMinutes > 0);
+}
+
 export interface PlanningWarning {
   context: string;
   message: string;
@@ -1004,17 +993,17 @@ export function detailedWarnings(c: MacroCycle): PlanningWarning[] {
         phase.endDate,
       ]);
     const sessions = c.sessions.filter(
-      (s) => s.mesoCycleId === phase.id && !['cancelled', 'moved'].includes(s.status),
+      (s) => s.mesoCycleId === phase.id && activePlannedSession(s),
     );
     if (
       definition?.capabilities.specificContentWarning &&
       sessions.length &&
-      !sessions.some((s) => ['BAT-WE', 'LK'].includes(s.sessionType))
+      !sessions.some(hasCompetitionBlock)
     )
-      add('specific-content', `${phase.name}: keine wettkampfspezifische Einheit.`, [
+      add('missing-wkt-block', `${phase.name}: keine wettkampfspezifische Einheit.`, [
         phase.id,
         phase.type,
-        sessions.map((s) => [s.id, s.sessionType, s.status]),
+        sessions.map((s) => [s.id, s.status]),
       ]);
     if (definition?.capabilities.volumeDeclineWarning) {
       const ordered = [...sessions].sort((a, b) => a.date.localeCompare(b.date));

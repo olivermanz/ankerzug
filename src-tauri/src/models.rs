@@ -144,6 +144,7 @@ pub struct SpecialPeriod {
 pub struct TrainingSlot {
     pub id: String,
     pub name: String,
+    #[serde(deserialize_with = "legacy_session_type")]
     pub session_type: SessionType,
     pub camp_only: bool,
     pub weekday: u32,
@@ -171,6 +172,7 @@ pub struct Session {
     pub _focus: String,
     pub notes: String,
     pub status: SessionStatus,
+    #[serde(deserialize_with = "legacy_session_type")]
     pub session_type: SessionType,
     pub areas: Vec<Area>,
     pub volume: Option<u32>,
@@ -198,6 +200,7 @@ pub struct GenerationBaseline {
     pub planned_duration: u32,
     pub name: String,
     pub meso_cycle_id: Option<String>,
+    #[serde(deserialize_with = "legacy_session_type")]
     pub session_type: SessionType,
     pub reduced: bool,
     #[serde(default, skip_serializing, rename = "focus")]
@@ -292,6 +295,7 @@ pub enum IndividualTrainingStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Template {
+    #[serde(deserialize_with = "legacy_session_type")]
     pub session_type: SessionType,
     pub areas: Vec<Area>,
     pub volume: Option<u32>,
@@ -339,6 +343,11 @@ pub struct Workspace {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub session_type_colors: BTreeMap<SessionType, String>,
+    #[serde(
+        default = "crate::training_areas::default_colors",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub training_area_colors: crate::training_areas::Colors,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planning_template: Option<PlanningConfiguration>,
 }
@@ -349,6 +358,7 @@ impl Default for Workspace {
             cycles: vec![],
             templates: vec![],
             session_type_colors: default_session_type_colors(),
+            training_area_colors: crate::training_areas::default_colors(),
             planning_template: None,
         }
     }
@@ -360,6 +370,8 @@ pub struct Snapshot {
     pub revision: u64,
     pub workspace: Workspace,
     pub session_types: Vec<crate::session_types::SessionTypeDefinition>,
+    pub training_areas: Vec<crate::training_areas::TrainingArea>,
+    pub unit_types: Vec<crate::training_areas::UnitType>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -409,11 +421,28 @@ impl TryFrom<String> for SessionType {
     type Error = &'static str;
 
     fn try_from(code: String) -> Result<Self, Self::Error> {
-        if crate::session_types::session_seed().any(|entry| entry.code == code) {
+        if crate::session_types::session_seed().any(|entry| entry.code == code)
+            || crate::training_areas::UNIT_TYPES
+                .iter()
+                .any(|entry| entry.code == code)
+        {
             Ok(Self(code))
         } else {
             Err("unbekannter Trainingstyp")
         }
+    }
+}
+
+fn legacy_session_type<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<SessionType, D::Error> {
+    let code = String::deserialize(deserializer)?;
+    if crate::session_types::session_seed().any(|entry| entry.code == code) {
+        Ok(SessionType(code))
+    } else {
+        Err(serde::de::Error::custom(
+            "unbekannter historischer Trainingstyp",
+        ))
     }
 }
 

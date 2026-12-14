@@ -1,13 +1,24 @@
 import {
-  Content,
   MacroCycle,
   MesoCycle,
-  OTHER_CONTENT_TYPE,
   Session,
-  SESSION_TYPES,
-  SessionType,
+  TRAINING_AREAS,
+  TrainingArea,
+  UNIT_TYPES,
+  UnitType,
 } from './models';
-import { dateAt, dayCount, dayNumber, mondayOf, validDate, Measure } from './planning';
+import { contentComposition, leadingTrainingAreas } from './training-areas';
+export { contentComposition } from './training-areas';
+
+import {
+  activePlannedSession,
+  dateAt,
+  dayCount,
+  dayNumber,
+  mondayOf,
+  validDate,
+  Measure,
+} from './planning';
 
 export const SESSION_STATUS_LABELS: Record<Session['status'], string> = {
   planned: 'Geplant',
@@ -22,6 +33,7 @@ export interface SessionFilters {
   until: string;
   status: '' | Session['status'];
   content: '' | 'planned' | 'unplanned';
+  trainingArea?: string;
 }
 export const emptySessionFilters = (): SessionFilters => ({
   phase: '',
@@ -30,8 +42,14 @@ export const emptySessionFilters = (): SessionFilters => ({
   until: '',
   status: '',
   content: '',
+  trainingArea: '',
 });
-export function filterSessions(cycle: MacroCycle, filters: SessionFilters): Session[] {
+export function filterSessions(
+  cycle: MacroCycle,
+  filters: SessionFilters,
+  areas: readonly TrainingArea[] = TRAINING_AREAS,
+  types: readonly UnitType[] = UNIT_TYPES,
+): Session[] {
   return cycle.sessions
     .filter(
       (s) =>
@@ -44,7 +62,13 @@ export function filterSessions(cycle: MacroCycle, filters: SessionFilters): Sess
         (!filters.from || s.date >= filters.from) &&
         (!filters.until || s.date <= filters.until) &&
         (!filters.status || s.status === filters.status) &&
-        (!filters.content || s.individuallyPlanned === (filters.content === 'planned')),
+        (!filters.content || s.individuallyPlanned === (filters.content === 'planned')) &&
+        (!filters.trainingArea ||
+          (filters.trainingArea === 'none'
+            ? !leadingTrainingAreas(s.contents, areas, types).length
+            : leadingTrainingAreas(s.contents, areas, types).some(
+                ({ id }) => id === filters.trainingArea,
+              ))),
     )
     .sort(
       (a, b) =>
@@ -76,7 +100,7 @@ export function shiftCalendar(anchor: string, mode: 'month' | 'week', step: numb
 // Read the current shared plan, never compatibility measurements or original-plan snapshots.
 export function plannedPhaseSummary(cycle: MacroCycle, phase: MesoCycle) {
   const sessions = filterSessions(cycle, { ...emptySessionFilters(), phase: phase.id });
-  const planned = sessions.filter((s) => s.status !== 'moved');
+  const planned = sessions.filter(activePlannedSession);
   const values = planned.map(
     (s) =>
       s.plannedArrowCount ??
@@ -110,67 +134,23 @@ export function plannedPhaseSummary(cycle: MacroCycle, phase: MesoCycle) {
   };
 }
 
-export interface MesocycleCompositionSegment {
-  sessionType: SessionType;
-  count: number;
-  share: number;
-}
-export interface MesocycleComposition {
-  phase: MesoCycle;
-  days: number;
-  segments: MesocycleCompositionSegment[];
-}
-/** Static planned-unit composition; moved occurrences are intentionally excluded. */
 export function mesocycleCompositions(
   cycle: MacroCycle,
-  kinds: readonly SessionType[] = SESSION_TYPES,
-): MesocycleComposition[] {
+  areas: readonly TrainingArea[] = TRAINING_AREAS,
+  types: readonly UnitType[] = UNIT_TYPES,
+) {
   return [...cycle.mesocycles]
     .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.id.localeCompare(b.id))
     .map((phase) => {
-      const sessions = cycle.sessions.filter(
-        (session) => session.mesoCycleId === phase.id && session.status !== 'moved',
-      );
-      const total = sessions.length;
+      const blocks = cycle.sessions
+        .filter((session) => session.mesoCycleId === phase.id && activePlannedSession(session))
+        .flatMap((session) => session.contents);
       return {
         phase,
         days: dayCount(phase.startDate, phase.endDate),
-        segments: kinds.flatMap((sessionType) => {
-          const count = sessions.filter((session) => session.sessionType === sessionType).length;
-          return count ? [{ sessionType, count, share: count / total }] : [];
-        }),
+        segments: contentComposition(blocks, areas, types),
       };
     });
-}
-
-export type ContentCompositionType = SessionType | typeof OTHER_CONTENT_TYPE;
-
-export function contentComposition(
-  contents: readonly Content[],
-  kinds: readonly SessionType[] = SESSION_TYPES,
-) {
-  const types = [...kinds, OTHER_CONTENT_TYPE];
-  const totals = new Map<string, number>();
-  let total = 0;
-  for (const { category, durationMinutes } of contents) {
-    if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) continue;
-    const type = types.find((type) => type === category) ?? OTHER_CONTENT_TYPE;
-    totals.set(type, (totals.get(type) ?? 0) + durationMinutes);
-    total += durationMinutes;
-  }
-  return types.flatMap((type) => {
-    const minutes = totals.get(type);
-    return minutes
-      ? [
-          {
-            type,
-            minutes,
-            share: minutes / total,
-            percent: Math.round((minutes / total) * 1000) / 10,
-          },
-        ]
-      : [];
-  });
 }
 
 export interface CalendarPhaseRibbon {

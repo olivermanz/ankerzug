@@ -1205,6 +1205,7 @@ describe('MCP saved planning queries', () => {
             id: template.id,
             sessionType: 'BAT',
             sessionTypeLabel: 'Bewegungsablauftraining',
+            leadingTrainingAreas: [],
             defaultDuration: 90,
             contents: [
               {

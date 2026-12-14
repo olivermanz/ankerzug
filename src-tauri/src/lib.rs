@@ -12,6 +12,7 @@ mod pdf_export;
 mod plan_exchange;
 mod session_types;
 mod storage;
+mod training_areas;
 use models::{SaveInput, Snapshot};
 use std::sync::Mutex;
 use storage::{AppError, ErrorCode, Result, Store};

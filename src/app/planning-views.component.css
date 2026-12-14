@@ -136,3 +136,11 @@ button:focus-visible,
   outline: 3px solid #274969;
   outline-offset: 3px;
 }
+
+.calendar-training-area span {
+  display: inline-block;
+  inline-size: 0.6em;
+  block-size: 0.6em;
+  border-radius: 50%;
+  margin-inline-end: 0.25em;
+}

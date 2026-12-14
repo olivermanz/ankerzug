@@ -1,0 +1,32 @@
+[
+  {
+    "id": "0e4b4513-a8aa-5c55-97b8-b1eb1ab50e1b",
+    "name": "Techniktraining",
+    "color": "#155fa0"
+  },
+  {
+    "id": "21c2bdbb-66d6-578b-b543-bbc409b97dfd",
+    "name": "Taktiktraining",
+    "color": "#9b4c29"
+  },
+  {
+    "id": "1c83e136-bc68-5236-8b86-78a874d7de60",
+    "name": "Psychologisches Training",
+    "color": "#7b61a8"
+  },
+  {
+    "id": "35995eee-690c-508c-9541-db172a18325c",
+    "name": "Athletiktraining",
+    "color": "#4f7a30"
+  },
+  {
+    "id": "79f69d0c-9db4-5600-af83-4c0e019d346f",
+    "name": "Koordinationstraining",
+    "color": "#007e82"
+  },
+  {
+    "id": "3d60b09e-55ce-5608-a264-703f314458ec",
+    "name": "Wettkampftraining",
+    "color": "#c62828"
+  }
+]
