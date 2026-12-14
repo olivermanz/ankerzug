@@ -846,6 +846,24 @@ pub fn validate(workspace: &Workspace) -> Result<()> {
         let slot_ids: HashSet<_> = cycle.slots.iter().map(|s| &s.id).collect();
         for phase in &cycle.mesocycles {
             identifier(&phase.id, &mut ids)?;
+            let mut targeted_areas = HashSet::new();
+            let mut total_hundredths = 0.0;
+            for target in &phase.training_area_targets {
+                let hundredths = target.percent * 100.0;
+                let rounded = hundredths.round();
+                require(
+                    training_areas::exists(&target.training_area_id)
+                        && targeted_areas.insert(&target.training_area_id)
+                        && (0.0..=100.0).contains(&target.percent)
+                        && (hundredths - rounded).abs() < 1e-9,
+                    "Ungültiger Zielwert für einen Trainingsbereich.",
+                )?;
+                total_hundredths += rounded;
+            }
+            require(
+                total_hundredths <= 10_000.0,
+                "Die Zielwerte eines Mesozyklus dürfen zusammen höchstens 100 % ergeben.",
+            )?;
             require(
                 phase
                     .default_template_id
@@ -2525,6 +2543,63 @@ mod tests {
                 .default_template_id
                 .is_none()
         );
+    }
+
+    #[test]
+    fn mesocycle_training_targets_round_trip_and_invalid_targets_roll_back() {
+        let mut store = store();
+        let legacy = store.restore(FIXTURE, 0).unwrap();
+        assert!(
+            legacy.workspace.cycles[0].mesocycles[0]
+                .training_area_targets
+                .is_empty()
+        );
+        let mut workspace = legacy.workspace;
+        let areas = &legacy.training_areas;
+        let targets = vec![
+            TrainingAreaTarget {
+                training_area_id: areas[0].id.clone(),
+                percent: 60.01,
+            },
+            TrainingAreaTarget {
+                training_area_id: areas[1].id.clone(),
+                percent: 39.99,
+            },
+        ];
+        workspace.cycles[0].mesocycles[0].training_area_targets = targets.clone();
+        save(&mut store, workspace, 1).unwrap();
+        let backup = store.backup().unwrap();
+        let restored = store.restore(&backup, 2).unwrap();
+        assert_eq!(
+            restored.workspace.cycles[0].mesocycles[0].training_area_targets,
+            targets
+        );
+
+        for invalid_target in [
+            TrainingAreaTarget {
+                percent: 40.0,
+                ..targets[1].clone()
+            },
+            TrainingAreaTarget {
+                percent: 39.991,
+                ..targets[1].clone()
+            },
+            TrainingAreaTarget {
+                percent: -1.0,
+                ..targets[1].clone()
+            },
+            TrainingAreaTarget {
+                training_area_id: "missing".into(),
+                ..targets[1].clone()
+            },
+            targets[0].clone(),
+        ] {
+            let mut workspace = restored.workspace.clone();
+            workspace.cycles[0].mesocycles[0].training_area_targets[1] = invalid_target;
+            assert!(save(&mut store, workspace, 3).is_err());
+        }
+        assert_eq!(store.load().unwrap().revision, 3);
+        assert_eq!(store.backup().unwrap(), backup);
     }
 
     #[test]

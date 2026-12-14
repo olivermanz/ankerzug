@@ -51,6 +51,10 @@ export interface Content {
   exerciseReference: string;
   notes: string;
 }
+export interface TrainingAreaTarget {
+  trainingAreaId: string;
+  percent: number;
+}
 export interface MesoCycle {
   defaultTemplateId?: string | null;
   id: string;
@@ -59,6 +63,7 @@ export interface MesoCycle {
   endDate: string;
   type: PhaseType;
   color: MesoCycleColor;
+  trainingAreaTargets?: TrainingAreaTarget[];
   legacyArrowCount: number | null;
   sequenceNumber: number | null;
   targetCompetitionId: string | null;

@@ -145,10 +145,28 @@ export function mesocycleCompositions(
       const blocks = cycle.sessions
         .filter((session) => session.mesoCycleId === phase.id && activePlannedSession(session))
         .flatMap((session) => session.contents);
+      const actual = contentComposition(blocks, areas, types);
+      const targets = new Map(
+        phase.trainingAreaTargets?.map(({ trainingAreaId, percent }) => [trainingAreaId, percent]),
+      );
+      const segments = [...areas.map(({ id }) => id), null].flatMap((areaId) => {
+        const segment = actual.find((entry) => entry.areaId === areaId);
+        const target = areaId === null ? undefined : targets.get(areaId);
+        if (!segment && target === undefined) return [];
+        const composition = segment ?? { areaId, minutes: 0, share: 0, percent: 0 };
+        return [
+          {
+            ...composition,
+            target,
+            deviation:
+              target === undefined ? undefined : Number((composition.percent - target).toFixed(2)),
+          },
+        ];
+      });
       return {
         phase,
         days: dayCount(phase.startDate, phase.endDate),
-        segments: contentComposition(blocks, areas, types),
+        segments,
       };
     });
 }

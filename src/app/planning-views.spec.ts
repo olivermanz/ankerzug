@@ -223,7 +223,7 @@ describe('planning views independent of persistence', () => {
       { ...base, id: 'cancelled', status: 'cancelled', contents: [block('WKT', 120)] },
     );
     const summary = mesocycleCompositions(c).find(({ phase: entry }) => entry.id === phase.id)!;
-    expect(summary.segments).toEqual(contentComposition(blocks));
+    expect(summary.segments).toMatchObject(contentComposition(blocks));
     expect(summary.segments.map(({ areaId, minutes }) => [areaId, minutes])).toEqual([
       [technique.id, 30],
       [tactics.id, 20],
@@ -242,5 +242,24 @@ describe('planning views independent of persistence', () => {
     ).toEqual([base]);
     expect(leadingTrainingAreas([])).toEqual([]);
     expect(leadingTrainingAreas([block('LK', 90)])).toEqual([]);
+  });
+
+  it('compares block-minute shares with configured targets, including absent areas', () => {
+    const c = cycle();
+    const [phase] = c.mesocycles;
+    const [technique, tactics, thirdArea] = TRAINING_AREAS;
+    phase.trainingAreaTargets = [
+      { trainingAreaId: technique.id, percent: 60 },
+      { trainingAreaId: thirdArea.id, percent: 15 },
+    ];
+    c.sessions[0].contents = [
+      { ...newContent(0, 54, 'Technik'), category: 'ET' },
+      { ...newContent(54, 46, 'Taktik'), category: 'AHT' },
+    ];
+    expect(mesocycleCompositions(c)[0].segments).toMatchObject([
+      { areaId: technique.id, percent: 54, target: 60, deviation: -6 },
+      { areaId: tactics.id, percent: 46, target: undefined, deviation: undefined },
+      { areaId: thirdArea.id, percent: 0, target: 15, deviation: -15 },
+    ]);
   });
 });

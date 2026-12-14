@@ -436,6 +436,49 @@ input[type='checkbox'] {
     opacity 140ms ease,
     box-shadow 140ms ease;
 }
+.mesocycle-comparison {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 12px;
+}
+.mesocycle-comparison-label {
+  color: #59615d;
+  font-size: 12px;
+}
+.mesocycle-comparison-bar {
+  margin-bottom: 0;
+  border-radius: 4px;
+  background: #f5f7f5;
+}
+.mesocycle-comparison-bar .mesocycle-composition-segment {
+  flex: none;
+  background: var(--area-color);
+}
+.mesocycle-comparison-bar.is-target .mesocycle-composition-segment {
+  background: color-mix(in srgb, var(--area-color) 26%, #ecefed);
+}
+.mesocycle-comparison-bar .mesocycle-composition-empty:not(:only-child) {
+  display: none;
+}
+.training-area-targets {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin: 12px 0;
+}
+.training-area-target {
+  display: grid;
+  grid-template-columns: minmax(0, 5rem) minmax(0, 1fr) auto;
+  align-items: center;
+  justify-self: stretch;
+  gap: 8px;
+}
+.training-area-target label {
+  display: block;
+  overflow-wrap: anywhere;
+}
 .mesocycle-composition-segment.is-session-type-highlighted {
   position: relative;
   z-index: 1;
