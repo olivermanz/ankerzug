@@ -335,8 +335,9 @@ Exercise these planning and compatibility scenarios in addition to the baseline 
    time and duration, then open the editor and verify that it starts with zero
    blocks.
 2. Add 30 minutes of `ET`, 20 of `AHT` and 10 of `Aufwärmen/Einschießen`
-   to a 90-minute session. Verify the three totals in its chart and in the
-   mesocycle overview. Verify the leading area in the calendar and list.
+   to a 90-minute session. Verify the three totals in its chart and verify 60%
+   Techniktraining and 40% Taktiktraining in the mesocycle overview. Verify the
+   leading area in the calendar and list.
    Set `AHT` to 30 minutes and confirm that both leading areas appear and
    either area filter includes the session.
 3. In a phase with the competition-specific warning, check an eligible
@@ -355,6 +356,10 @@ Exercise these planning and compatibility scenarios in addition to the baseline 
    added in reverse order, and that no percentages are printed on the bars.
    Restart and verify both bars. Remove a target and verify the corresponding
    share of the upper bar is unfilled.
+6. Set 50% Techniktraining and 50% Athletiktraining as targets in a mesocycle
+   with 300 planned minutes of `ET`, 300 of `AAT` and 200 without a training
+   area. Verify that both bars show 50% for each named area. Restart and check
+   both bars again.
 
 ### Individualtraining
 

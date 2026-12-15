@@ -49,6 +49,7 @@ export function contentComposition(
   contents: readonly Content[],
   areas: readonly TrainingArea[] = TRAINING_AREAS,
   types: readonly UnitType[] = UNIT_TYPES,
+  { includeUnassigned = true } = {},
 ) {
   const assignments =
     types === UNIT_TYPES
@@ -61,6 +62,7 @@ export function contentComposition(
     if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) continue;
     const assignment = assignments.get(category);
     const areaId = assignment && knownAreas.has(assignment) ? assignment : null;
+    if (areaId === null && !includeUnassigned) continue;
     totals.set(areaId, (totals.get(areaId) ?? 0) + durationMinutes);
     total += durationMinutes;
   }

@@ -150,7 +150,7 @@ describe('MVP UI acceptance', () => {
       '60%',
     );
     expect(planned?.querySelector('.mesocycle-composition-segment')).toBeNull();
-    expect(planned?.textContent?.trim()).toBe('Keine Inhalte geplant');
+    expect(planned?.textContent?.trim()).toBe('Keine Inhalte mit Trainingsbereich geplant');
   });
   afterEach(() => {
     fixture.destroy();
@@ -935,6 +935,7 @@ describe('MVP UI acceptance', () => {
     first.contents = [
       { ...newContent(0, 30, 'Technik'), category: 'BAT', plannedArrowCount: 80 },
       { ...newContent(30, 30, 'Taktik'), category: 'AHT', plannedArrowCount: 0 },
+      newContent(60, 10, 'Abbau'),
     ];
     second.contents = [{ ...newContent(0, 30, 'Technik'), category: 'BAT' }];
     first.plannedArrowCount = 80;
@@ -965,8 +966,9 @@ describe('MVP UI acceptance', () => {
     expect(root.querySelector('.stats-grid')?.textContent).toContain('2 geplant');
     const legend = root.querySelector('.session-type-legend')!;
     expect(legend.textContent).toContain('Legende');
-    expect(legend.querySelectorAll('li')).toHaveLength(7);
+    expect(legend.querySelectorAll('li')).toHaveLength(6);
     expect(legend.textContent).toContain('Techniktraining');
+    expect(legend.textContent).not.toContain('Ohne Trainingsbereich');
     expect(
       (legend.querySelector('.session-type-legend-swatch') as HTMLElement).style.backgroundColor,
     ).toBe('rgb(21, 95, 160)');

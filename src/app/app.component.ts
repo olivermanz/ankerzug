@@ -218,13 +218,13 @@ export class AppComponent implements OnInit {
     return contentComposition(contents, this.planner.trainingAreas(), this.planner.unitTypes());
   }
   readonly highlightedContentArea = signal<string | null | undefined>(undefined);
-  readonly highlightedPhaseArea = signal<string | null | undefined>(undefined);
+  readonly highlightedPhaseArea = signal<string | undefined>(undefined);
   readonly detailedWarnings = detailedWarnings;
   mesocycleCompositions(cycle: MacroCycle) {
     return mesocycleCompositions(cycle, this.planner.trainingAreas(), this.planner.unitTypes());
   }
-  phaseLegendIds(): (string | null)[] {
-    return [...this.planner.trainingAreas().map(({ id }) => id), null];
+  phaseLegendIds(): string[] {
+    return this.planner.trainingAreas().map(({ id }) => id);
   }
   configureReduction(c: MacroCycle, p: SpecialPeriod, enabled: boolean): void {
     p.retainedSlotIds = enabled ? c.slots.map((s) => s.id) : null;
