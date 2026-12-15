@@ -19,6 +19,9 @@
             <span class="eyebrow">{{ t.defaultDuration }} MINUTEN</span>
             <h3>{{ t.name }}</h3>
             <p>{{ t.contents.length }} Inhaltsblöcke</p>
+            @for (area of planner.leadingAreas(t.contents); track area.id) {
+              <span class="badge">{{ area.name }}</span>
+            }
             <div class="actions">
               <button #editTemplateButton (click)="open(t, editTemplateButton)">Bearbeiten</button
               ><button (click)="planner.duplicateTemplate(t)">Kopieren</button
@@ -39,21 +42,13 @@
         </h1>
         <button (click)="close()">← Zurück</button>
       </div>
+      @for (area of planner.leadingAreas(t.contents); track area.id) {
+        <span class="badge">{{ area.name }}</span>
+      }
       @if (error()) {
         <div class="notice danger" role="alert">{{ error() }}</div>
       }
-      <div class="form-grid">
-        <label
-          >Schwerpunkt<select
-            [(ngModel)]="t.sessionType"
-            (ngModelChange)="planner.templateChanged(t)"
-          >
-            @for (type of sessionTypes; track type) {
-              <option [value]="type">{{ sessionTypeLabels[type] }}</option>
-            }
-          </select></label
-        >
-      </div>
+
       <div class="form-grid">
         <label
           >Name<input [(ngModel)]="t.name" (ngModelChange)="planner.templateChanged(t)" /></label
@@ -111,8 +106,12 @@
               @if (b.category && !categories.includes(b.category)) {
                 <option [value]="b.category" disabled>{{ b.category }}</option>
               }
-              @for (category of categories; track category) {
-                <option [value]="category">{{ contentTypeLabel(category) }}</option>
+              @for (group of planner.typeGroups(); track group.id) {
+                <optgroup [label]="group.name">
+                  @for (type of group.types; track type.code) {
+                    <option [value]="type.code">{{ contentTypeLabel(type.code) }}</option>
+                  }
+                </optgroup>
               }
             </select></label
           >

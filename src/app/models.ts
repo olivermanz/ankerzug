@@ -1,3 +1,5 @@
+import areaSeed from './training-areas.json';
+import unitTypeSeed from './unit-types.json';
 import sessionTypeSeed from './session-types.json';
 
 export const MESOCYCLE_COLORS = {
@@ -49,6 +51,10 @@ export interface Content {
   exerciseReference: string;
   notes: string;
 }
+export interface TrainingAreaTarget {
+  trainingAreaId: string;
+  percent: number;
+}
 export interface MesoCycle {
   defaultTemplateId?: string | null;
   id: string;
@@ -57,6 +63,7 @@ export interface MesoCycle {
   endDate: string;
   type: PhaseType;
   color: MesoCycleColor;
+  trainingAreaTargets?: TrainingAreaTarget[];
   legacyArrowCount: number | null;
   sequenceNumber: number | null;
   targetCompetitionId: string | null;
@@ -243,9 +250,12 @@ export interface Workspace {
   templates: Template[];
   planningTemplate?: PlanningConfiguration;
   sessionTypeColors?: SessionTypeColors;
+  trainingAreaColors?: TrainingAreaColors;
 }
 export interface Snapshot {
   sessionTypes?: SessionTypeDefinition[];
+  trainingAreas?: TrainingArea[];
+  unitTypes?: UnitType[];
   revision: number;
   workspace: Workspace;
 }
@@ -289,10 +299,9 @@ export interface Occurrence {
   periods: SpecialPeriod[];
   selected: boolean;
   reduced: boolean;
-  sessionType: SessionType;
   applyProfile: boolean;
   profile: PhaseProfile;
-  defaultPlan: Pick<Occurrence, 'duration' | 'sessionType' | 'mesoCycleId' | 'selected'>;
+  defaultPlan: Pick<Occurrence, 'duration' | 'mesoCycleId' | 'selected'>;
   phaseCandidateIds: string[];
   reasonCodes: ScheduleReasonCode[];
 }
@@ -372,7 +381,30 @@ export const DEFAULT_SESSION_TYPES = DEFAULT_CATEGORY_CATALOG.filter(
   ({ scope }) => scope === 'sessionAndContent',
 );
 export const SESSION_TYPES = DEFAULT_SESSION_TYPES.map(({ code }) => code);
-export const OTHER_CONTENT_TYPE = 'Sonstiges';
+export interface TrainingArea {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface UnitType {
+  id: string;
+  code: string;
+  name: string;
+  trainingAreaId: string | null;
+}
+
+export type TrainingAreaColors = Record<string, string>;
+export const TRAINING_AREAS: readonly TrainingArea[] = areaSeed;
+export const UNIT_TYPES: readonly UnitType[] = unitTypeSeed;
+export const UNIT_TYPE_CODES = UNIT_TYPES.map(({ code }) => code);
+export const UNASSIGNED_TRAINING_AREA = 'Ohne Trainingsbereich';
+export const UNASSIGNED_TRAINING_COLOR = '#6b7280';
+
+export function defaultTrainingAreaColors(): TrainingAreaColors {
+  return Object.fromEntries(TRAINING_AREAS.map(({ id, color }) => [id, color]));
+}
+
 export type SessionTypeColors = Record<SessionType, string>;
 
 export function defaultSessionTypeColors(): SessionTypeColors {
@@ -573,9 +605,9 @@ export function normalizePlanning(value: unknown): PlanningConfiguration {
 }
 
 export function sessionTypeLabels(
-  types: readonly SessionTypeDefinition[],
+  types: readonly Pick<UnitType, 'code' | 'name'>[],
 ): Record<SessionType, string> {
   return Object.fromEntries(types.map(({ code, name }) => [code, `${code} · ${name}`]));
 }
 
-export const SESSION_TYPE_LABELS = sessionTypeLabels(DEFAULT_SESSION_TYPES);
+export const SESSION_TYPE_LABELS = sessionTypeLabels([...DEFAULT_SESSION_TYPES, ...UNIT_TYPES]);

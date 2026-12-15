@@ -5,6 +5,7 @@ import {
   id,
   INDIVIDUAL_TRAINING_AGE_CLASS_LABELS,
   SESSION_TYPES,
+  UNIT_TYPE_CODES,
   type IndividualTrainingPlan,
   type IndividualTrainingTask,
   type MacroCycle,
@@ -18,6 +19,8 @@ const identifier = z.string().min(1);
 const date = z.iso.date().refine(validDate);
 const confirmedTarget = { macrocycleId: identifier, confirmed: z.literal(true) };
 const annotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
+
+import { currentUnitType } from '../training-areas';
 
 export function registerIndividualTrainingTools(
   server: McpServer,
@@ -97,7 +100,7 @@ export function registerIndividualTrainingTools(
         ...confirmedTarget,
         archerPlanId: identifier,
         title: z.string().trim().min(1),
-        sessionType: z.enum(SESSION_TYPES),
+        sessionType: z.enum([...new Set([...UNIT_TYPE_CODES, ...SESSION_TYPES])]),
         description: z.string().optional(),
         startDate: date.optional(),
         endDate: date.optional(),
@@ -121,7 +124,7 @@ export function registerIndividualTrainingTools(
         const task: IndividualTrainingTask = {
           id: id(),
           title,
-          sessionType,
+          sessionType: currentUnitType(sessionType),
           description: description ?? '',
           startDate: startDate ?? null,
           endDate: endDate ?? null,

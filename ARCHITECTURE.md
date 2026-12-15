@@ -123,10 +123,9 @@ Angular determines the intended changes; Rust applies the supplied changes in on
 
 1. Angular loads the macrocycle, mesocycles, recurring slots, and relevant special periods as business models.
 2. An Angular business service validates the inputs, generates dated sessions, and assigns their mesocycles.
-   Preview session types default to ET for VP1, KNT (Spezifische Kondition) for VP2,
-   BAT for WP and ZPT for UWV; UEP and ambiguous/missing assignments retain the
-   legacy slot default. Preview edits and protected trainer decisions remain intact.
-   Slot type and camp-only fields are hidden in the UI but preserved in storage/backups.
+   The preview uses the slot's scheduling and organizational defaults. New sessions
+   start with no training blocks. Preview edits and protected trainer decisions
+   remain intact. Historical slot classification and camp-only fields remain stored.
 3. Angular submits the resulting session-create inputs through its data-access service.
 4. Rust validates the request structure and references, maps the inputs to persistence models, and inserts the batch in one transaction.
 5. Rust maps the saved records back to business models and returns them.
@@ -197,33 +196,38 @@ Mesocycles store a `color` enum (`grey`, `lightGreen`, `darkGreen`, `blue`,
 conversion to `grey`, while rejecting unknown or null colors. No schema or backup
 version change is needed for this additive field. The editor displays German
 labels and uses the selected color for the card marker.
-SQLite stores the category catalog in `session_types` with a UUID primary
-key, unique code, name, hexadecimal color and scope. The shared
-[`session-types.json`](src/app/session-types.json) defines the built-in entries
-and fixed UUIDs. Rust seeds an empty catalog in one transaction. Schema v10
-moved the live workspace palette into the catalog without changing workspace
-revisions. Schema v11 adds the content-only entries to existing catalogs.
-Entries with `sessionAndContent` scope are selectable as session focuses and
-block categories. Entries with `contentOnly` scope are selectable as block
-categories. Angular receives the catalog through the workspace snapshot.
-The **Trainingstypen** settings expose one color picker per session focus.
-Changed colors are saved in the same transaction as the workspace revision.
+SQLite schema v12 stores six training areas in `training_areas`. The current
+`session_types` catalog stores concrete unit types (Einheitentypen) with a nullable
+`training_area_id` foreign key. The shared [training areas](src/app/training-areas.json)
+and [unit types](src/app/unit-types.json) seeds define stable UUIDs. Established
+unit types keep their UUIDs. Angular receives both catalogs in the workspace
+snapshot. **Trainingsbereiche** settings save six colors atomically with the
+workspace revision. Older workspaces start with the seeded area palette. The
+gray used for blocks without an area is a presentation color.
+The optional mesocycle field `trainingAreaTargets` stores an ordered list of
+`{ trainingAreaId, percent }` in the workspace document. Each catalog area may
+appear once. Targets accept 0 through 100 with up to two decimal places. They
+may sum to at most 100. Older documents and backups without the field have an
+empty list. Workspace autosave, backup and macrocycle exchange carry the field
+with the phase and require no format or SQLite schema change.
 
-Schema v11 backfills `content_category_refs.fk_category` as a SQLite foreign
-key to `session_types.id`. A row is keyed by owner kind, owner ID and block ID,
-so session blocks, template blocks and generation baseline blocks keep
-separate references. The migration applies the existing legacy category
-normalization before resolving codes. Empty values and unrecognized legacy
-values retain their original text and have a null reference. The live document
-keeps `category` during the transition. Rust checks the correspondence on read
-and saves the references atomically with the workspace, including on restore.
-Recovery snapshots retain their portable text categories and recreate the
-references when restored.
+Schema v11 introduced `content_category_refs.fk_category` as a foreign key to
+the unit type. The key combines owner kind, owner ID and block ID, so session,
+template and generation baseline blocks retain separate references. Schema v12
+validates old references, migrates block and task codes and rebuilds those
+references in the same transaction. The document retains portable `category`
+text. Empty and unrecognized strings have null references. Rust validates the
+references on load and updates them atomically on save and restore.
 
-Session types in plans and categories in exchange files keep their code
-representation. Backups and recovery snapshots keep a complete
-`sessionTypeColors` map for compatibility. Missing maps in older backups
-receive the built-in palette. Present incomplete or invalid maps are rejected.
+Sessions, slots, templates and generation baselines carry the historical
+`sessionType` field for compatibility. New blank records use the historical wire
+default `BAT`. Individual tasks still use `sessionType` for their concrete unit
+type. Backups and recovery snapshots carry both the current
+`trainingAreaColors` map and the historical `sessionTypeColors` map.
+Older documents with missing maps receive the corresponding seeded palette.
+Present incomplete or invalid maps are rejected. The seed in
+[session-types.json](src/app/session-types.json) remains available for legacy
+palette handling and migrations.
 **Mesozyklen** contains the shared phase template and its warning
 parameters.
 Completion is the `completed` status; no separate completion boolean exists.
@@ -234,7 +238,7 @@ and preview state. DataAccessService wraps only explicit typed IPC operations.
 Errors have `code` (`invalidInput`, `conflict`, `storage`, `invalidStoredValue`) and
 `message`. Deserialization errors from Tauri are normalized as transport failures.
 
-The current SQLite schema is `user_version=11`. Business documents remain version 2.
+The current SQLite schema is `user_version=12`. Business documents remain version 2.
 Backup container versions are independent. In the original SQLite `user_version=2` layout, the private
 `StoredDocument` validates schema, safe integer revision and business payload.
 A version-1 upgrade validates and converts every live and recovery document before
@@ -276,7 +280,7 @@ user must confirm discarding a failed write.
 ### Backup and recovery
 
 New backups are Deflate-compressed `*.ankerzug.zip` archives. The UTF-8
-`backup.json` manifest has `formatVersion: 3` and contains the complete workspace
+`backup.json` manifest has `formatVersion: 4` and contains the complete workspace
 with attachment metadata and no embedded PDF bytes. Each referenced ID maps to
 one archive entry `attachments/<lowercase hex of the UTF-8 ID>.pdf`. Encoding the
 ID also supports older workspaces whose IDs are not UUIDs. Display filenames
@@ -287,7 +291,7 @@ remain in the manifest. The manifest limit is 200 MiB. Per-PDF limits are
 Rust owns both native file dialogs and the file handles. Export reads a
 consistent SQLite snapshot one PDF at a time and replaces the selected file
 only after the temporary sibling ZIP has been completed and synced.
-Restore recognizes ZIP and legacy JSON by content. Existing v1 JSON uses
+Restore recognizes ZIP formats 3 and 4 and legacy JSON by content. Existing v1 JSON uses
 explicit conversion, and v2 JSON uses the existing normalization and validation
 path. Their 200 MiB file limit remains in effect. Future formats are rejected.
 
@@ -313,7 +317,7 @@ Each macrocycle may contain an ordered `individualPlans` collection. An archer
 plan has a string ID, a name unique within its macrocycle after trimming, a
 bow class of up to 120 Unicode characters, and one of the eight supported age
 classes. Names are matched case-sensitively. Tasks have their own IDs, use the
-existing session types, and carry a required title of up to 120 Unicode
+concrete unit types, and carry a required title of up to 120 Unicode
 characters, an optional description, optional start and end dates, and an
 optional integer planned arrow count from 0 to 5000. The description uses the
 existing text field, with an empty string for omitted descriptions. The
@@ -342,7 +346,7 @@ the existing revision-checked transaction for writes. The live document holds
 non-default titles by task ID, leaving the v8 table layout unchanged. Backup and recovery
 serialize the complete business workspace, including the task order. Older
 workspaces and backups with an absent collection load as empty. Macrocycle
-packages containing archer plans use format 3, with versions 1 and 2 still
+packages containing archer plans use format 4, with versions 1 through 3 still
 supported for their original content. Imports assign fresh archer-plan and
 task IDs alongside the other imported IDs. The ZIP container and business
 data versions stay at 3 and 2 respectively.
@@ -354,7 +358,7 @@ The destination profile wins a same-name match, and its existing tasks come
 before the moved tasks. The source retains its profiles and completed tasks.
 
 The dedicated A4 portrait PDF includes the archer's name and ordered tasks.
-Below each task title, the session type is left-aligned and the dates and arrow
+Below each task title, the unit type is left-aligned and the dates and arrow
 count are right-aligned on the same row. The description is followed by four
 unlabelled writing lines. The date bounds default to the
 earliest known start and latest known end among open or started tasks. Filtering
@@ -391,16 +395,13 @@ opens the existing PDF viewer. Group-readable exports use the shared plan.
   slots and/or set remaining duration percent. No configuration means a visible
   reduced marker. Suspended periods initially deselect rows; trainer overrides
   remain possible. Camp-only slots run in explicitly configured camp periods.
-- For slot generation, session type determines the removable 30-minute archery warm-up. Pure `AT`, `MT`
-  and `M-T` sessions omit it. All other canonical session types use the regular
-  archery warm-up. Phase/week content
-  and load suggestions require apply/dismiss decisions keyed by their context.
-  Opening a session does not change it. Historical block categories follow the
-  content type conversion described below.
+- Slot generation starts with zero blocks. Phase/week content and load
+  suggestions require apply/dismiss decisions keyed by their context.
+  Opening a session does not change it.
 - Historical mesocycle `defaultTemplateId` values remain compatibility data in
   older v2 documents and both backup readers without a schema-version change.
   They are neither edited nor applied to sessions. Previous-session reuse copies
-  planned contents only; it keeps target date, duration, type, profile and status
+  planned contents only and keeps target date, duration, profile and status
   and clears copied compatibility observations.
   Content suggestions append a chosen phase/week alternative; optional profile
   application fills only unknown dimensions, preserving trainer values.
@@ -449,10 +450,10 @@ opens the existing PDF viewer. Group-readable exports use the shared plan.
   status protect sessions. Existing compatibility safeguards also protect legacy
   data. Conflicts require explicit keep/apply choices; eligible planned sessions
   can accept scheduling/assignment changes, preserving
-  their contents, type and load decisions. Protected sessions cannot be removed by
-  regeneration. Keeping an automatic change or overriding an assignment records a
-  trainer decision. Untouched updates preserve session and surviving default-content
-  IDs; type changes may replace untouched warm-up defaults. Destructive removals
+  their contents and load decisions. Sessions with stored blocks or protected edits
+  are retained when regeneration would remove them. Keeping an automatic change
+  or overriding an assignment records a trainer decision. Scheduling updates keep
+  session, block and legacy classification identities. Destructive removals
   require confirmation; broader undo remains deferred product scope.
 - Bulk session deletion confirms the selected count once and applies the existing
   single-session deletion semantics, including compatibility goal cleanup and
@@ -462,7 +463,7 @@ opens the existing PDF viewer. Group-readable exports use the shared plan.
   selected; retained sessions lose their slot reference but keep origin identity.
   Deleting a macrocycle removes its owned aggregate, preserving global templates.
 - `manuallyModified` tracks trainer edits; `individuallyPlanned` tracks edited
-  contents or template application. An untouched warm-up alone is still unplanned.
+  contents or template application.
   Template copies have independent content IDs. Empty-only mode fills zero-block
   sessions; append shifts offsets by the last block's end and extends duration to
   cover the appended template. Replace/append/empty targets are previewed as a
@@ -545,33 +546,27 @@ Pauses have a positive planned duration and participate in timing like other
 blocks. Rust accepts the new category and keeps
 structural validation; timing calculations remain in Angular.
 
-## Session focus and content types
+## Training areas and unit types
 
-The existing `sessionType` field is the session focus (Schwerpunkt). Each session
-has exactly one, chosen independently of its contents. When manually adding a
-block, the editor initializes its `category` from the current focus. It keeps
-the categories of existing, copied and template-provided blocks.
+A block may have a concrete unit type, and that type may belong to one
+training area. The six areas and the current unit types are defined in
+[TEMPLATE_IMPORT_FORMAT.md](TEMPLATE_IMPORT_FORMAT.md). New blocks begin with
+an empty type. Copying blocks or applying a template retains their concrete types.
 
-Block categories comprise session type codes and the six content-only types
-listed in [TEMPLATE_IMPORT_FORMAT.md](TEMPLATE_IMPORT_FORMAT.md). SQLite reads
-(including recovery), both backup readers and template and macrocycle import
-normalize the historical aliases listed there. The same conversion applies to
-generation baselines. Empty and unknown historical strings survive editing and
-export, and structural validation still requires a string. The conversion
-preserves block order, text, durations, IDs and other fields. Storage, backup and
-exchange version numbers remain unchanged.
+Angular sums positive planned block minutes by area. Every named area tied for
+the largest positive total is leading. Untyped, unknown and unassigned blocks
+contribute to the gray segment. They cannot lead. Session and phase diagrams use
+the same calculation. The phase diagram combines planned and completed sessions.
+Unplanned gaps and the overall appointment duration contribute zero minutes.
+The competition-specific phase warning requires a positive-duration `WKT`
+block in an eligible planned or completed session.
 
-Training areas are retired from session, content and template planning.
-Newly authored records initialize `areas` to an empty array. Older assignments
-remain compatibility data on disk, in copies, in both backup formats and in
-template and macrocycle exchange, including in generation baselines. They feed
-neither focus, content types, planning warnings nor summary counts. The former
-area warning's `recoveryLookbackDays` setting remains compatibility data.
-
-The session editor summarizes block minutes by type using the sum of planned
-block durations as the denominator. Types shared with the mesocycle summary use
-the configured focus colors. Content-only types, empty types and unknown values
-share a gray Sonstiges segment.
+Schema upgrades, recovery, ZIP and both legacy JSON backups, and template and
+macrocycle imports apply the documented historical aliases before remapping
+retired codes. Blocks keep their IDs, order, timing and other values even when
+their types converge. The historical `areas` arrays are preserved across the
+same boundaries. Newly authored records initialize them to `[]`. They are
+independent of the current catalog and derived areas.
 
 ## Session PDF export boundary
 
@@ -579,8 +574,7 @@ The early requirement-30.2 slice exports one selected training session.
 `PlannerService` waits for successful autosave, captures a detached business-model
 snapshot and loads the A4 renderer on demand. The renderer owns text wrapping,
 ordered block timings and pagination; it never changes stored offsets or planning
-values. PDF text uses the bundled Noto Sans font. The presentation omits session type,
-status and areas; time panels and continued-block labels structure the plan.
+values. PDF text uses the bundled Noto Sans font. The presentation uses time panels and continued-block labels to structure the plan.
 In the landscape layout, the time column shows each block's clock-time range
 above its duration and cumulative elapsed minutes.
 Unsupported glyphs fail explicitly.
@@ -629,13 +623,14 @@ applies phases, goals and assignments together through the existing revision-che
 workspace autosave. No IPC, schema or backup version changes are required.
 
 Dates are inclusive. Splitting keeps the original ID and goals on the first part,
-creates a new ID for the second, and copies all profile/description/compatibility
-metadata without interpreting legacy load values. Merging requires chronological
-neighbors with exactly adjacent dates, keeps all first-phase settings and ID, and
-transfers the second phase's goals and assigned sessions to the first. Insertion
-requires a gap before the next phase, leaves neighbors intact, and creates a grey
-VP1 phase with unknown load values. Deletion promotes scoped goals to macrocycle
-scope and initially leaves affected sessions unassigned.
+creates a new ID for the second, and copies profile, description, compatibility
+metadata and training-area targets. Legacy load values retain their original
+meaning. Merging requires chronological neighbors with exactly adjacent dates,
+keeps all first-phase settings and ID, and transfers the second phase's goals and
+assigned sessions to the first. Insertion requires a gap before the next phase,
+leaves neighbors intact, and creates a grey VP1 phase with unknown load values
+and an empty training-area target list. Deletion promotes scoped goals to
+macrocycle scope and initially leaves affected sessions unassigned.
 
 Other automatic assignments follow unique date matches; existing manual assignments
 remain selected when their phase survives. Every assignment is editable before
@@ -659,8 +654,8 @@ emit business objects, never storage rows. Calendar mode/anchor and table filter
 are transient UI state; returning from the editor preserves them.
 
 Filters combine phase, source slot, inclusive start/end dates, organizational
-status and individually planned content. Built-in warm-up content does not change
-`individuallyPlanned`; the views retain the existing trainer/template distinction.
+status, individually planned content and leading training area. Calendar and list
+views display all tied leading areas.
 Sorting uses ISO dates followed by local HH:mm and stable identifiers. Calendar
 weeks begin on Monday, include neighboring month days and mark dates outside the
 macrocycle. Mesocycle ribbons span their inclusive dates in each visible week;
@@ -669,13 +664,18 @@ continuations have square ends and overlapping phases use separate grid rows.
 Date-only calculations/formatting use UTC to avoid timezone drift;
 local appointment times are displayed as stored, without timestamp conversion.
 
-New phase summaries describe the current shared plan: moved origins are omitted
-from totals and cancelled plans remain included. Planned duration comes from the
+Phase totals include planned and completed sessions. Planned appointment duration comes from the
 current session; an explicit planned arrow count takes precedence over content
 counts. Complete content counts are summed once; incomplete content counts retain
 partial totals and coverage, and no entries are distinct from a known zero.
-The overview additionally renders a static two-row summary for every mesocycle:
-metadata with inclusive duration and a weighted session-type composition bar.
+The overview shows metadata with inclusive duration and two stacked composition
+bars on the same 0–100% scale. The upper bar uses muted colors and the configured
+target shares. Unallocated target space stays empty. The lower bar uses the
+training area colors and shares of planned block minutes. Both bars follow the
+training area catalog order, with unassigned content last. Shares are available
+to assistive technology through segment labels. The editor validates target
+drafts on blur and blocks navigation while any draft is invalid. Autosave
+receives the changes to a phase once its targets are valid.
 It has no date-positioned elements and therefore does not restore the removed
 macrocycle timeline.
 Compatibility observations, original-plan snapshots, legacy 0-100 phase values
@@ -689,7 +689,8 @@ A macrocycle package is `{ kind: "ankerzug-macrocycle", formatVersion,
 dataVersion: 2, cycle: MacroCycle, templates: Template[], games?: Game[] }`.
 Format 1 carries cycles without game closure or individual training plans.
 Format 2 adds game closure. Format 3 supports individual training plans and
-optional game closure. Package versions are independent of product releases
+optional game closure. Format 4 carries the current unit types in individual
+tasks, with the same aggregate shape. Package versions are independent of product releases
 and backup versions. Include the complete cycle,
 compatibility records, generation baselines/exclusions and templates referenced
 by mesocycle defaults. Copies already embedded in sessions remain independent.
@@ -714,6 +715,7 @@ Export waits for successful autosave and renders a detached plan snapshot.
 
 Markdown, CSV, plan PDF and the print view show shared planned data, competitions,
 phases, special periods, session/block instructions, material and trainer notes.
+Readable plans include derived leading training areas.
 They omit retired goals, individual measurements and results. CSV uses UTF-8 BOM,
 quoted semicolon fields and protection against spreadsheet formula interpretation.
 Readable exports are not backups or lossless import formats.
@@ -1018,6 +1020,14 @@ same macrocycle or leaves the session unassigned with `null`.
 and the configured week profile. Volume, intensity and competition specificity
 remain independent 1–5 values. Planned arrow counts remain separate. The
 response includes the saved phase, profile and full or partial arrow sum.
+MCP appointment, template and session queries return `leadingTrainingAreas`.
+Session and template lists can filter by `trainingAreaId`. Their former
+`sessionType` response/filter is available for historical metadata. The
+appointment lookup includes the current `blockTypes` catalog with area UUIDs.
+Schedule previews return effective leading areas for existing blocks. Deprecated
+`sessionType` arguments for group writes and schedule overrides are accepted
+for older clients and have no planning effect. Individual task writes still use
+the field to select a concrete type.
 Updating a session retains its identity, appointment and status. Replacing
 blocks with recorded actual data is rejected.
 
@@ -1064,8 +1074,8 @@ the plan. Unsaved editor changes are visible after autosave commits them.
 | -------------------------------- | ---------------------------------------------- | --------------------------------- |
 | `list_macrocycles`               | Cycle dates and main competition ID            |                                   |
 | `list_mesocycles`                | Phase dates, profile and priorities            | `phaseType`                       |
-| `list_training_sessions`         | Dates, times, status, phase, planned profile, arrow sums, planning flag and blocks | `status`, `sessionType`, `individuallyPlanned`, `search` |
-| `list_training_templates`        | Global template library, durations and blocks  | `sessionType`                    |
+| `list_training_sessions`         | Dates, times, status, phase, planned profile, arrow sums, planning flag and blocks | `status`, `trainingAreaId`, legacy `sessionType`, `individuallyPlanned`, `search` |
+| `list_training_templates`        | Global template library, durations and blocks  | `trainingAreaId`, legacy `sessionType` |
 | `list_competitions`              | Dates, priority, location and main marker      | `priority`                        |
 | `list_special_periods`           | Dates, type and training policy                | `type`                            |
 | `list_training_slots`            | Saved recurring slots, including weekday, start, duration, validity and camp restriction | |

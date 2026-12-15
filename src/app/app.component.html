@@ -1,7 +1,7 @@
 <app-welcome />
 <div class="app-shell">
   <aside class="sidebar" [attr.inert]="restoringBackup() ? '' : null">
-    <a class="brand" href="/" aria-label="Ankerzug Startseite"
+    <a class="brand" href="/" aria-label="Ankerzug Startseite" (click)="finishTrainingAreaEdit()"
       ><span class="brand-mark">◎</span
       ><span>Ankerzug<small>TRAINING MIT PERSPEKTIVE</small></span></a
     >
@@ -19,10 +19,7 @@
       <div class="sidebar-heading">PLANUNG</div>
       <nav aria-label="Makrozyklus-Navigation">
         @for (item of nav; track item[0]) {
-          <button
-            [class.active]="tab() === item[0]"
-            (click)="tab.set(item[0]); selectedSession.set(null)"
-          >
+          <button [class.active]="tab() === item[0]" (click)="navigate(item[0])">
             {{ item[1] }}
           </button>
         }
@@ -31,14 +28,14 @@
     <hr class="nav-separator" />
     <button
       [class.active]="tab() === 'templates'"
-      (click)="tab.set('templates'); selectedSession.set(null)"
+      (click)="navigate('templates')"
       [disabled]="!planner.ready()"
     >
       Vorlagen
     </button>
     <button
       [class.active]="tab() === 'games'"
-      (click)="tab.set('games'); selectedSession.set(null)"
+      (click)="navigate('games')"
       [disabled]="!planner.ready()"
     >
       Trainingsspiele
@@ -46,7 +43,7 @@
     <hr class="nav-separator" />
     <button
       [class.active]="tab() === 'exports'"
-      (click)="tab.set('exports'); selectedSession.set(null)"
+      (click)="navigate('exports')"
       [disabled]="!planner.ready()"
     >
       Export & Import
@@ -75,7 +72,7 @@
     </button>
     <button
       [class.active]="tab() === 'info'"
-      (click)="tab.set('info'); selectedSession.set(null)"
+      (click)="navigate('info')"
       [disabled]="!planner.ready()"
     >
       Info
@@ -155,7 +152,7 @@
             [attr.aria-pressed]="settingsSection() === 'training-types'"
             (click)="settingsSection.set('training-types')"
           >
-            Trainingstypen
+            Trainingsbereiche
           </button>
           <button
             type="button"
@@ -191,18 +188,16 @@
           <app-mcp-settings />
         } @else if (settingsSection() === 'training-types') {
           <section class="shared-settings session-type-colors">
-            <h3>Farben der Schwerpunkte</h3>
+            <h3>Farben der Trainingsbereiche</h3>
             <div class="session-type-color-list">
-              @for (type of sessionTypes; track type) {
+              @for (area of planner.trainingAreas(); track area.id) {
                 <label>
-                  {{ sessionTypeLabels[type] }}
+                  {{ area.name }}
                   <input
                     type="color"
-                    [ngModel]="planner.workspace().sessionTypeColors![type]"
-                    (ngModelChange)="
-                      planner.workspace().sessionTypeColors![type] = $event; planner.changed()
-                    "
-                    [attr.aria-label]="'Farbe für ' + sessionTypeLabels[type]"
+                    [ngModel]="planner.trainingAreaColor(area.id)"
+                    (ngModelChange)="planner.setTrainingAreaColor(area.id, $event)"
+                    [attr.aria-label]="'Farbe für ' + area.name"
                   />
                 </label>
               }
@@ -409,77 +404,88 @@
                 <span>{{ summary.days }} Tage</span>
               </div>
               <div
-                class="mesocycle-composition"
-                [attr.aria-label]="'Schwerpunkte für ' + summary.phase.name"
+                class="mesocycle-comparison"
+                role="group"
+                [attr.aria-label]="'Trainingsbereiche für ' + summary.phase.name"
               >
-                @if (summary.segments.length) {
-                  @for (segment of summary.segments; track segment.sessionType) {
-                    <span
-                      class="mesocycle-composition-segment"
-                      tabindex="0"
-                      [class.is-session-type-highlighted]="
-                        highlightedSessionType() === segment.sessionType
-                      "
-                      [class.is-session-type-muted]="
-                        highlightedSessionType() !== null &&
-                        highlightedSessionType() !== segment.sessionType
-                      "
-                      (mouseenter)="highlightedSessionType.set(segment.sessionType)"
-                      (mouseleave)="highlightedSessionType.set(null)"
-                      (focus)="highlightedSessionType.set(segment.sessionType)"
-                      (blur)="highlightedSessionType.set(null)"
-                      [style.flex-grow]="segment.share"
-                      [style.background-color]="
-                        planner.workspace().sessionTypeColors![segment.sessionType]
-                      "
-                      [title]="
-                        sessionTypeLabels[segment.sessionType] +
-                        ': ' +
-                        segment.count +
-                        ' (' +
-                        segment.share * 100 +
-                        ' %)'
-                      "
-                      [attr.aria-label]="
-                        sessionTypeLabels[segment.sessionType] +
-                        ': ' +
-                        segment.count +
-                        ', ' +
-                        segment.share * 100 +
-                        ' Prozent'
-                      "
-                    ></span>
-                  }
-                } @else {
-                  <span class="mesocycle-composition-empty">Keine geplanten Einheiten</span>
+                @for (label of ['Soll', 'Geplant']; track label) {
+                  @let isTarget = label === 'Soll';
+                  <span class="mesocycle-comparison-label" aria-hidden="true">{{ label }}</span>
+                  <div
+                    class="mesocycle-composition mesocycle-comparison-bar"
+                    [class.is-target]="isTarget"
+                    role="group"
+                    [attr.aria-label]="label"
+                  >
+                    @for (segment of summary.segments; track segment.areaId) {
+                      @let width = isTarget ? (segment.target ?? 0) : segment.share * 100;
+                      @if (width > 0) {
+                        @let areaLabel = planner.trainingAreaLabel(segment.areaId);
+                        <span
+                          class="mesocycle-composition-segment"
+                          role="img"
+                          tabindex="0"
+                          [class.is-session-type-highlighted]="
+                            highlightedPhaseArea() === segment.areaId
+                          "
+                          [class.is-session-type-muted]="
+                            highlightedPhaseArea() !== undefined &&
+                            highlightedPhaseArea() !== segment.areaId
+                          "
+                          (mouseenter)="highlightedPhaseArea.set(segment.areaId)"
+                          (mouseleave)="highlightedPhaseArea.set(undefined)"
+                          (focus)="highlightedPhaseArea.set(segment.areaId)"
+                          (blur)="highlightedPhaseArea.set(undefined)"
+                          [style.width.%]="width"
+                          [style.--area-color]="planner.trainingAreaColor(segment.areaId)"
+                          [title]="
+                            isTarget ? areaLabel : areaLabel + ': ' + segment.minutes + ' min'
+                          "
+                          [attr.aria-label]="
+                            areaLabel +
+                            ': ' +
+                            (isTarget
+                              ? formatTargetPercent(width) + ' Prozent'
+                              : segment.minutes +
+                                ' Minuten, ' +
+                                formatTargetPercent(segment.percent) +
+                                ' Prozent')
+                          "
+                        ></span>
+                      }
+                    }
+                    <span class="mesocycle-composition-empty">{{
+                      isTarget ? 'Keine Sollanteile' : 'Keine Inhalte geplant'
+                    }}</span>
+                  </div>
                 }
               </div>
             } @empty {
               <p class="muted">Keine Mesozyklen geplant.</p>
             }
           </div>
-          <div class="session-type-legend" aria-label="Legende der Schwerpunktfarben">
+          <div class="session-type-legend" aria-label="Legende der Trainingsbereiche">
             <h3>Legende</h3>
             <ul>
-              @for (type of sessionTypes; track type) {
+              @for (type of phaseLegendIds(); track type) {
                 <li
                   tabindex="0"
-                  [class.is-session-type-highlighted]="highlightedSessionType() === type"
+                  [class.is-session-type-highlighted]="highlightedPhaseArea() === type"
                   [class.is-session-type-muted]="
-                    highlightedSessionType() !== null && highlightedSessionType() !== type
+                    highlightedPhaseArea() !== undefined && highlightedPhaseArea() !== type
                   "
-                  (mouseenter)="highlightedSessionType.set(type)"
-                  (mouseleave)="highlightedSessionType.set(null)"
-                  (focus)="highlightedSessionType.set(type)"
-                  (blur)="highlightedSessionType.set(null)"
-                  [title]="sessionTypeLabels[type] + ' in den Mesozyklen hervorheben'"
+                  (mouseenter)="highlightedPhaseArea.set(type)"
+                  (mouseleave)="highlightedPhaseArea.set(undefined)"
+                  (focus)="highlightedPhaseArea.set(type)"
+                  (blur)="highlightedPhaseArea.set(undefined)"
+                  [title]="planner.trainingAreaLabel(type) + ' in den Mesozyklen hervorheben'"
                 >
                   <span
                     class="session-type-legend-swatch"
-                    [style.background-color]="planner.workspace().sessionTypeColors![type]"
+                    [style.background-color]="planner.trainingAreaColor(type)"
                     aria-hidden="true"
                   ></span>
-                  <span>{{ sessionTypeLabels[type] }}</span>
+                  <span>{{ planner.trainingAreaLabel(type) }}</span>
                 </li>
               }
             </ul>
@@ -717,7 +723,7 @@
               ><button class="primary" (click)="suggest()">Phasen vorschlagen</button>
             </div>
           </div>
-          <button (click)="tab.set('settings')">Planungseinstellungen öffnen</button>
+          <button (click)="navigate('settings')">Planungseinstellungen öffnen</button>
           @if (proposal()) {
             <div class="notice">
               Vorschau · Diese Phasen sind noch nicht übernommen. Du kannst alle Angaben ändern.
@@ -828,6 +834,53 @@
                       (ngModelChange)="proposal() ? null : changed()"
                   /></label>
                 </div>
+                <fieldset class="training-area-targets">
+                  <legend>Trainingsbereiche</legend>
+                  @for (target of trainingAreaRows(m); track target.trainingAreaId) {
+                    @let areaName = planner.trainingAreaLabel(target.trainingAreaId);
+                    @let targetInputId = 'area-target-' + m.id + '-' + target.trainingAreaId;
+                    <div class="training-area-target">
+                      <input
+                        #targetInput
+                        [id]="targetInputId"
+                        class="training-area-target-input"
+                        type="text"
+                        inputmode="decimal"
+                        [value]="target.value"
+                        [attr.aria-describedby]="
+                          trainingAreaError(m) ? 'area-target-error-' + m.id : null
+                        "
+                        (blur)="updateTrainingAreaTarget(m, target.trainingAreaId, targetInput)"
+                      />
+                      <label [for]="targetInputId">{{ areaName }} (%)</label>
+                      <button
+                        type="button"
+                        [attr.aria-label]="areaName + ' entfernen'"
+                        (click)="removeTrainingAreaTarget(m, target.trainingAreaId)"
+                      >
+                        Entfernen
+                      </button>
+                    </div>
+                  }
+                  @if (availableTargetAreas(m); as areas) {
+                    @if (areas.length) {
+                      <label>
+                        Trainingsbereich hinzufügen
+                        <select #areaSelect (change)="addTrainingAreaTarget(m, areaSelect)">
+                          <option value="">Bereich auswählen</option>
+                          @for (area of areas; track area.id) {
+                            <option [value]="area.id">{{ area.name }}</option>
+                          }
+                        </select>
+                      </label>
+                    }
+                  }
+                  @if (trainingAreaError(m); as error) {
+                    <p class="error" role="alert" [id]="'area-target-error-' + m.id">{{ error }}</p>
+                  } @else if (trainingAreaRows(m).length) {
+                    <p class="muted">Summe {{ formatTargetPercent(targetTotal(m)) }} %</p>
+                  }
+                </fieldset>
                 @if (!proposal()) {
                   <button (click)="startTimeline(m, 'split')">Teilen</button>
                   <button (click)="startTimeline(m, 'merge')">
@@ -926,7 +979,7 @@
           @if (proposal()) {
             <div class="actions">
               <button class="primary" (click)="acceptPhases()">Vorschlag übernehmen</button
-              ><button (click)="proposal.set(null)">Verwerfen</button>
+              ><button (click)="discardPhaseProposal()">Verwerfen</button>
             </div>
           }
         </section>
@@ -1112,7 +1165,11 @@
                         @if (row.before; as before) {
                           {{ before.date }} {{ before.startTime }} ·
                           {{ before.plannedDuration }} min<br />
-                          {{ before.name }} · {{ sessionTypeLabels[before.sessionType] }}<br />
+                          {{ before.name }}
+                          @for (area of planner.leadingAreas(before.contents); track area.id) {
+                            · {{ area.name }}
+                          }
+                          <br />
                           Mesozyklus: {{ phaseName(before.mesoCycleId) }}<br />
                           Umfang/Intensität/Spezifität: {{ before.volume ?? '?' }}/{{
                             before.intensity ?? '?'
@@ -1126,7 +1183,11 @@
                         @if (row.after; as after) {
                           {{ after.date }} {{ after.startTime }} ·
                           {{ after.plannedDuration }} min<br />
-                          {{ after.name }} · {{ sessionTypeLabels[after.sessionType] }}<br />
+                          {{ after.name }}
+                          @for (area of planner.leadingAreas(after.contents); track area.id) {
+                            · {{ area.name }}
+                          }
+                          <br />
                           Umfang/Intensität/Spezifität: {{ after.volume ?? '?' }}/{{
                             after.intensity ?? '?'
                           }}/{{ after.competitionSpecificity ?? '?' }} ·
@@ -1239,13 +1300,7 @@
                         <label
                           >Vorschaudauer<input type="number" min="1" [(ngModel)]="r.duration"
                         /></label>
-                        <label
-                          >Vorschautyp<select [(ngModel)]="r.sessionType">
-                            @for (type of sessionTypes; track type) {
-                              <option [value]="type">{{ sessionTypeLabels[type] }}</option>
-                            }
-                          </select></label
-                        >
+
                         <label
                           ><input type="checkbox" [(ngModel)]="r.applyProfile" /> Profil übernehmen
                           (Startvorlage)</label
@@ -1305,7 +1360,6 @@
                 </tbody>
               </table>
             </div>
-            <p class="muted">Schwerpunkt kann später geändert werden.</p>
             <div class="actions">
               <button class="primary" [disabled]="!rows.length" (click)="generate()">
                 Auswahl erzeugen</button
@@ -1404,13 +1458,6 @@
             </div>
             <div class="form-grid">
               <label
-                >Schwerpunkt<select [(ngModel)]="s.sessionType" (ngModelChange)="sessionChanged(s)">
-                  @for (type of sessionTypes; track type) {
-                    <option [value]="type">{{ sessionTypeLabels[type] }}</option>
-                  }
-                </select></label
-              >
-              <label
                 >Status<select [(ngModel)]="s.status" (ngModelChange)="sessionChanged(s)">
                   <option value="planned">Geplant</option>
                   <option value="completed">Durchgeführt</option>
@@ -1435,13 +1482,10 @@
             <h3>Inhalte deiner Einheit</h3>
             <hr class="session-content-divider" />
             @let segments = contentComposition(s.contents);
-            <div
-              class="mesocycle-composition"
-              aria-label="Zeitliche Aufteilung der Trainingsinhalte"
-            >
-              @for (segment of segments; track segment.type) {
+            <div class="mesocycle-composition" aria-label="Trainingsbereiche nach geplanter Dauer">
+              @for (segment of segments; track segment.areaId) {
                 @let detail =
-                  contentTypeLabel(segment.type) +
+                  planner.trainingAreaLabel(segment.areaId) +
                   ': ' +
                   segment.minutes +
                   ' min (' +
@@ -1450,16 +1494,17 @@
                 <span
                   class="mesocycle-composition-segment"
                   tabindex="0"
-                  [class.is-session-type-highlighted]="highlightedContentType() === segment.type"
+                  [class.is-session-type-highlighted]="highlightedContentArea() === segment.areaId"
                   [class.is-session-type-muted]="
-                    highlightedContentType() !== null && highlightedContentType() !== segment.type
+                    highlightedContentArea() !== undefined &&
+                    highlightedContentArea() !== segment.areaId
                   "
-                  (mouseenter)="highlightedContentType.set(segment.type)"
-                  (mouseleave)="highlightedContentType.set(null)"
-                  (focus)="highlightedContentType.set(segment.type)"
-                  (blur)="highlightedContentType.set(null)"
+                  (mouseenter)="highlightedContentArea.set(segment.areaId)"
+                  (mouseleave)="highlightedContentArea.set(undefined)"
+                  (focus)="highlightedContentArea.set(segment.areaId)"
+                  (blur)="highlightedContentArea.set(undefined)"
                   [style.flex-grow]="segment.share"
-                  [style.background-color]="contentTypeColor(segment.type)"
+                  [style.background-color]="planner.trainingAreaColor(segment.areaId)"
                   [title]="detail"
                   [attr.aria-label]="detail"
                 ></span>
@@ -1473,28 +1518,30 @@
                 aria-label="Legende der zeitlichen Aufteilung"
               >
                 <ul>
-                  @for (segment of segments; track segment.type) {
+                  @for (segment of segments; track segment.areaId) {
                     <li
                       tabindex="0"
                       [class.is-session-type-highlighted]="
-                        highlightedContentType() === segment.type
+                        highlightedContentArea() === segment.areaId
                       "
                       [class.is-session-type-muted]="
-                        highlightedContentType() !== null &&
-                        highlightedContentType() !== segment.type
+                        highlightedContentArea() !== undefined &&
+                        highlightedContentArea() !== segment.areaId
                       "
-                      (mouseenter)="highlightedContentType.set(segment.type)"
-                      (mouseleave)="highlightedContentType.set(null)"
-                      (focus)="highlightedContentType.set(segment.type)"
-                      (blur)="highlightedContentType.set(null)"
-                      [title]="contentTypeLabel(segment.type) + ' in der Einheit hervorheben'"
+                      (mouseenter)="highlightedContentArea.set(segment.areaId)"
+                      (mouseleave)="highlightedContentArea.set(undefined)"
+                      (focus)="highlightedContentArea.set(segment.areaId)"
+                      (blur)="highlightedContentArea.set(undefined)"
+                      [title]="
+                        planner.trainingAreaLabel(segment.areaId) + ' in der Einheit hervorheben'
+                      "
                     >
                       <span
                         class="session-type-legend-swatch"
-                        [style.background-color]="contentTypeColor(segment.type)"
+                        [style.background-color]="planner.trainingAreaColor(segment.areaId)"
                         aria-hidden="true"
                       ></span>
-                      <span>{{ contentTypeLabel(segment.type) }}</span>
+                      <span>{{ planner.trainingAreaLabel(segment.areaId) }}</span>
                     </li>
                   }
                 </ul>
@@ -1530,8 +1577,12 @@
                       @if (b.category && !categories.includes(b.category)) {
                         <option [value]="b.category" disabled>{{ b.category }}</option>
                       }
-                      @for (category of categories; track category) {
-                        <option [value]="category">{{ contentTypeLabel(category) }}</option>
+                      @for (group of planner.typeGroups(); track group.id) {
+                        <optgroup [label]="group.name">
+                          @for (type of group.types; track type.code) {
+                            <option [value]="type.code">{{ contentTypeLabel(type.code) }}</option>
+                          }
+                        </optgroup>
                       }
                     </select></label
                   >
@@ -1715,26 +1766,6 @@
                         }}</span>
                       }
                     </label>
-                    <label data-field="sessionType">
-                      Schwerpunkt
-                      <select
-                        name="sessionType"
-                        [(ngModel)]="manualDraft.sessionType"
-                        [attr.aria-invalid]="!!errors.sessionType"
-                        [attr.aria-describedby]="errors.sessionType ? 'manual-type-error' : null"
-                        required
-                      >
-                        <option [ngValue]="null">Bitte wählen</option>
-                        @for (type of sessionTypes; track type) {
-                          <option [ngValue]="type">{{ sessionTypeLabels[type] }}</option>
-                        }
-                      </select>
-                      @if (errors.sessionType) {
-                        <span id="manual-type-error" class="error" role="status">{{
-                          errors.sessionType
-                        }}</span>
-                      }
-                    </label>
                   </div>
                 </fieldset>
                 <div aria-live="polite">
@@ -1891,6 +1922,16 @@
                       }
                     </select></label
                   >
+                  <label>
+                    Führender Trainingsbereich
+                    <select [(ngModel)]="filters.trainingArea">
+                      <option value="">Alle Trainingsbereiche</option>
+                      <option value="none">Ohne führenden Trainingsbereich</option>
+                      @for (area of planner.trainingAreas(); track area.id) {
+                        <option [value]="area.id">{{ area.name }}</option>
+                      }
+                    </select>
+                  </label>
                   <label
                     >Inhaltsplanung<select [(ngModel)]="filters.content">
                       <option value="">Alle Einheiten</option>
@@ -1918,7 +1959,7 @@
                     <th>Beginn</th>
                     <th>Dauer</th>
                     <th>Mesozyklus</th>
-                    <th>Schwerpunkt</th>
+                    <th>Führende Trainingsbereiche</th>
                     <th>Status</th>
                     <th>Inhalt geplant</th>
                     <th></th>
@@ -1942,7 +1983,17 @@
                       <td>{{ s.startTime }}</td>
                       <td>{{ s.plannedDuration }} min</td>
                       <td>{{ phaseName(s.mesoCycleId) }}</td>
-                      <td>{{ sessionTypeLabels[s.sessionType] }}</td>
+                      <td>
+                        @for (
+                          area of planner.leadingAreas(s.contents);
+                          track area.id;
+                          let last = $last
+                        ) {
+                          {{ area.name }}{{ last ? '' : ', ' }}
+                        } @empty {
+                          –
+                        }
+                      </td>
                       <td>{{ sessionStatusLabels[s.status] }}</td>
                       <td>
                         <span class="badge" [class.unplanned]="!s.individuallyPlanned">{{

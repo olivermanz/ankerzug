@@ -39,18 +39,18 @@ Explicit keys avoid relying on these compatibility behaviors.
 
 ## Template object
 
-| Key                      | JSON type / range                        | Mapping from the source                                                                                     |
-| ------------------------ | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `id`                     | Nonempty string, at most 128 UTF-8 bytes | Generate a unique UUID or short ASCII identifier.                                                           |
-| `name`                   | Nonblank string                          | Source title or a concise descriptive title; use `"Importierte Trainingseinheit"` if no title is available. |
-| `description`            | string                                   | Shared training intention or introductory description. Use `""` if absent.                                  |
-| `defaultDuration`        | integer, 1–4294967295                    | Total planned minutes. Use the stated total or the sum of known block durations.                            |
-| `sessionType`            | string from the session-type list        | Use the explicitly described training focus (“Schwerpunkt”). Clarify if it cannot be determined.            |
-| `areas`                  | array of strings from the area list      | Retired compatibility field. Emit `[]` for new templates.                                                   |
-| `volume`                 | integer 1–5 or `null`                    | Compatibility field. Emit `null` for new templates.                                                         |
-| `intensity`              | integer 1–5 or `null`                    | Compatibility field. Emit `null` for new templates.                                                         |
-| `competitionSpecificity` | integer 1–5 or `null`                    | Compatibility field. Emit `null` for new templates.                                                         |
-| `contents`               | array of block objects                   | Training blocks in their intended order.                                                                    |
+| Key                      | JSON type / range                        | Mapping from the source                                                                                                          |
+| ------------------------ | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                     | Nonempty string, at most 128 UTF-8 bytes | Generate a unique UUID or short ASCII identifier.                                                                                |
+| `name`                   | Nonblank string                          | Source title or a concise descriptive title; use `"Importierte Trainingseinheit"` if no title is available.                      |
+| `description`            | string                                   | Shared training intention or introductory description. Use `""` if absent.                                                       |
+| `defaultDuration`        | integer, 1–4294967295                    | Total planned minutes. Use the stated total or the sum of known block durations.                                                 |
+| `sessionType`            | string                                   | Historical compatibility field. Emit `"BAT"` for a new template and retain the saved value when exchanging an existing template. |
+| `areas`                  | array of strings from the area list      | Retired compatibility field. Emit `[]` for new templates.                                                                        |
+| `volume`                 | integer 1–5 or `null`                    | Compatibility field. Emit `null` for new templates.                                                                              |
+| `intensity`              | integer 1–5 or `null`                    | Compatibility field. Emit `null` for new templates.                                                                              |
+| `competitionSpecificity` | integer 1–5 or `null`                    | Compatibility field. Emit `null` for new templates.                                                                              |
+| `contents`               | array of block objects                   | Training blocks in their intended order.                                                                                         |
 
 The importer permits an empty `contents` array, but a converted session with
 instructions should contain those instructions as blocks. Every template and
@@ -98,29 +98,16 @@ load, subcategory and exercise reference are stored without editor controls.
 Applying a template preserves the target session's volume, intensity and
 competition specificity.
 
-## Allowed session types
+## Historical template classification
 
-| JSON value | Meaning                                     |
-| ---------- | ------------------------------------------- |
-| `BAT`      | Bewegungsablauftraining                     |
-| `ET`       | Elementetraining                            |
-| `LK`       | Leistungskontrolle                          |
-| `BAT-WE`   | Bewegungsablauftraining Wettkampfentfernung |
-| `ZPT`      | Zielpunkttraining                           |
-| `KNT`      | Konditionstraining                          |
-| `KT`       | Koordinationstraining                       |
-| `AT`       | Athletiktraining                            |
-| `MT`       | Mentaltraining                              |
-| `M-T`      | Material/Tuning                             |
-| `GT`       | Grundlagentraining                          |
-| `KAT`      | Kraftausdauertraining                       |
-
-Exports use only these values. Imports also accept legacy values and convert them
-before validation: `technique` to `BAT`, `volume` to `GT`, `bowStrength` to
-`KAT`, `specificCoordination` to `KT`, `specificConditioning` to `KNT`,
-`competitionTraining` to `BAT-WE`, `simulation`, `diagnostic` and `competition`
-to `LK`, `athletic` and `recovery` to `AT`, `mental` to `MT`, and `material` to
-`M-T`. Unknown values are rejected.
+The template-level `sessionType` is a compatibility field. The editor derives
+leading training areas from the planned block minutes. Older packages can
+contain `BAT`, `ET`, `LK`, `BAT-WE`, `ZPT`, `KNT`, `KT`, `AT`, `MT`,
+`M-T`, `GT` or `KAT`. The importer also accepts the historical aliases
+`technique` (BAT), `volume` (GT), `bowStrength` (KAT), `specificCoordination`
+(KT), `specificConditioning` (KNT), `competitionTraining` (BAT-WE),
+`simulation`, `diagnostic` and `competition` (LK), `athletic` and `recovery`
+(AT), `mental` (MT), and `material` (M-T).
 
 ## Historical area values
 
@@ -135,40 +122,42 @@ Older templates and blocks can contain these values in `areas`:
 - `DIAGNOSTIK`
 
 Existing arrays may contain multiple distinct values. Ankerzug preserves these
-assignments for exchange compatibility. They have no effect on template focus
-or block types. Emit `areas: []` when converting a new source.
+assignments for exchange compatibility. The current unit type determines the
+training area. Emit `areas: []` when converting a new source.
 
 ## Allowed block categories
 
-Use any code from the session-type list (for example, `ET` for Elementetraining
-or `KT` for Koordinationstraining) or one of these content-only types:
+| Trainingsbereich         | Einheitentypen                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Techniktraining          | `ET` Elementetraining, `BAT` Bewegungsablauftraining, `TRT` Trefferbildtraining, `RYT` Rhythmustraining             |
+| Taktiktraining           | `WST` Windsimulationstraining, `AHT` Anhaltetraining, `RTT` Rotationstraining                                       |
+| Psychologisches Training | `APT` Allgemeines Psychologisches Training, `SPT` Spezifisches Psychologisches Training                             |
+| Athletiktraining         | `AAT` Allgemeines Athletiktraining, `SAT` Spezifisches Athletiktraining                                             |
+| Koordinationstraining    | `AKT` Allgemeines Koordinationstraining, `SKT` Spezifisches Koordinationstraining                                   |
+| Wettkampftraining        | `WKT` Wettkampftraining                                                                                             |
+| Ohne Trainingsbereich    | `M-T` Material/Tuning, `LK` Leistungskontrolle, `Aufwärmen/Einschießen`, `Cool-down`, `Spiel`, `Pause`, `Sonstiges` |
 
-- `Aufwärmen`
-- `Einschießen`
-- `Cool-down`
-- `Spiel`
-- `Pause`
-- `Sonstiges`
+An empty category (`""`) is also accepted. Use current codes and spellings when
+creating a package. Import preserves empty and unrecognized historical strings.
 
-An empty category (`""`) is also accepted. Use the current codes and spellings
-when creating a package. Existing packages normalize these historical values on
-import:
+| Historical category                                      | Imported category       |
+| -------------------------------------------------------- | ----------------------- |
+| Regeneration                                             | `Pause`                 |
+| Koordination, `KT`                                       | `SKT`                   |
+| Mentaltraining, `MT`                                     | `SPT`                   |
+| Material / Tuning                                        | `M-T`                   |
+| Technik                                                  | `ET`                    |
+| Volumentraining, `KNT`, Kraft / spezifische Kraft, `KAT` | `SAT`                   |
+| Scoring                                                  | `LK`                    |
+| Wettkampfsimulation, Matchplay / Duelle, `BAT-WE`        | `WKT`                   |
+| Blank Bale / Scheibe ohne Wertung                        | `BAT`                   |
+| `ZPT`                                                    | `AHT`                   |
+| `AT`                                                     | `AAT`                   |
+| `GT`                                                     | `Sonstiges`             |
+| `Aufwärmen`, `Einschießen`                               | `Aufwärmen/Einschießen` |
 
-| Historical category                     | Imported category |
-| --------------------------------------- | ----------------- |
-| Regeneration                            | `Pause`           |
-| Koordination                            | `KT`              |
-| Mentaltraining                          | `MT`              |
-| Material / Tuning                       | `M-T`             |
-| Technik                                 | `ET`              |
-| Volumentraining                         | `KNT`             |
-| Kraft / spezifische Kraft               | `KAT`             |
-| Scoring                                 | `LK`              |
-| Wettkampfsimulation, Matchplay / Duelle | `BAT-WE`          |
-| Blank Bale / Scheibe ohne Wertung       | `BAT`             |
-
-Empty and unrecognized historical strings are preserved. Do not invent new
-category values. Block categories are independent of the template focus.
+Each original block is retained independently when several codes map to the
+same unit type.
 
 ## Converting a Word or other source description
 
@@ -253,7 +242,7 @@ The 72-arrow target is calculated from the explicit source. Offsets are 0, 20,
           "goals": "",
           "content": "Aufwärmen mit Theraband.",
           "material": "Theraband",
-          "category": "Aufwärmen",
+          "category": "Aufwärmen/Einschießen",
           "areas": [],
           "subcategory": "",
           "plannedArrowCount": null,

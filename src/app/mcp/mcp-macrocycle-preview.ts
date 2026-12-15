@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import {
-  DEFAULT_SESSION_TYPES,
   MAX_INTEGER,
   PERIOD_TYPES,
   POLICIES,
@@ -33,7 +32,7 @@ const slot = z.strictObject({
   weekday: z.number().int().min(0).max(6).describe('Sonntag = 0, Samstag = 6.'),
   startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
   defaultDuration: z.number().int().min(1).max(MAX_INTEGER),
-  sessionType: key.optional(),
+  sessionType: key.optional().describe('Veraltetes Kompatibilitätsfeld für ältere Clients.'),
   campOnly: z.boolean().optional(),
   location: z.string().optional(),
   validFrom: date.nullable().optional(),
@@ -192,22 +191,17 @@ export function previewMacrocycle(
   if (fields.mainCompetition)
     cycle.mainCompetitionId = competitions.resolve(fields.mainCompetition);
 
-  const publicTypes = new Set(DEFAULT_SESSION_TYPES.map(({ code }) => code));
   const slots = projectRecords<TrainingSlot, z.infer<typeof slot>>(
     cycle.slots,
     draft ? { add: draft.slots } : changes?.slots,
     (base, values, id) => {
-      if (!shareArcherNames && values.sessionType && !publicTypes.has(values.sessionType))
-        throw new PlanningPreviewError(
-          'Benutzerdefinierte Einheitentypen erfordern die Freigabe der Planungstexte.',
-        );
       return {
         id,
         name: values.name ?? base!.name,
         weekday: values.weekday ?? base!.weekday,
         startTime: values.startTime ?? base!.startTime,
         defaultDuration: values.defaultDuration ?? base!.defaultDuration,
-        sessionType: values.sessionType ?? base?.sessionType ?? 'BAT',
+        sessionType: base?.sessionType ?? 'BAT',
         campOnly: values.campOnly ?? base?.campOnly ?? false,
         location: values.location ?? base?.location ?? '',
         validFrom: values.validFrom === null ? '' : (values.validFrom ?? base?.validFrom ?? ''),
@@ -285,14 +279,11 @@ export function previewMacrocycle(
 }
 
 export function projectTrainingSlot(slot: TrainingSlot, shareArcherNames: boolean) {
-  const { name, location, sessionType, ...data } = slot;
+  const { name, location, sessionType: _legacyType, ...data } = slot;
   return {
     ...data,
     validFrom: slot.validFrom || null,
     validUntil: slot.validUntil || null,
-    ...(shareArcherNames || DEFAULT_SESSION_TYPES.some(({ code }) => code === sessionType)
-      ? { sessionType }
-      : {}),
     ...(shareArcherNames ? { name, location } : {}),
   };
 }
@@ -327,7 +318,6 @@ export function macrocycleScheduleImpact(previous: MacroCycle | undefined, cycle
     row.date,
     row.startTime,
     row.duration,
-    row.sessionType,
     row.mesoCycleId,
     row.selected,
     row.reduced,

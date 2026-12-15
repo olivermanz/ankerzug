@@ -48,7 +48,10 @@ pub fn valid_color(value: &str) -> bool {
 }
 
 pub fn valid_colors(colors: &BTreeMap<SessionType, String>) -> bool {
-    colors.len() == session_seed().count() && colors.values().all(|color| valid_color(color))
+    colors.len() == session_seed().count()
+        && colors.iter().all(|(code, color)| {
+            valid_color(color) && session_seed().any(|entry| entry.code == code.as_str())
+        })
 }
 
 pub fn seed_if_empty(connection: &Connection) -> Result<()> {
@@ -104,9 +107,12 @@ pub fn migrate_v11(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub fn load(connection: &Connection) -> Result<Vec<SessionTypeDefinition>> {
-    let mut statement =
-        connection.prepare("SELECT id, code, name, color, scope FROM session_types")?;
+pub fn load(connection: &Connection, legacy: bool) -> Result<Vec<SessionTypeDefinition>> {
+    let mut statement = connection.prepare(if legacy {
+        "SELECT id, code, name, color, scope FROM legacy_session_types"
+    } else {
+        "SELECT id, code, name, color, scope FROM session_types"
+    })?;
     let mut rows = statement
         .query_map([], |row| {
             Ok((
@@ -155,9 +161,16 @@ pub fn colors(entries: &[SessionTypeDefinition]) -> Result<BTreeMap<SessionType,
         .collect()
 }
 
-pub fn save_colors(connection: &Connection, colors: &BTreeMap<SessionType, String>) -> Result<()> {
-    let mut statement = connection
-        .prepare("UPDATE session_types SET color = ?1 WHERE code = ?2 AND color <> ?1")?;
+pub fn save_colors(
+    connection: &Connection,
+    colors: &BTreeMap<SessionType, String>,
+    legacy: bool,
+) -> Result<()> {
+    let mut statement = connection.prepare(if legacy {
+        "UPDATE legacy_session_types SET color = ?1 WHERE code = ?2 AND color <> ?1"
+    } else {
+        "UPDATE session_types SET color = ?1 WHERE code = ?2 AND color <> ?1"
+    })?;
     for (kind, color) in colors {
         statement.execute(params![color, kind.as_str()])?;
     }
@@ -193,7 +206,7 @@ pub fn migrate_v10(connection: &Connection) -> Result<()> {
         if !valid_colors(&colors) {
             return Err(stored("Ungültige gespeicherte Farben für Trainingstypen."));
         }
-        save_colors(connection, &colors)?;
+        save_colors(connection, &colors, false)?;
         connection.execute(
             "UPDATE documents SET payload = json_remove(payload, '$.sessionTypeColors') WHERE id = 1",
             [],

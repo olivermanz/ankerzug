@@ -1,5 +1,7 @@
 import {
-  DEFAULT_CATEGORY_CATALOG,
+  DEFAULT_SESSION_TYPES,
+  TRAINING_AREAS,
+  UNIT_TYPES,
   PHASES,
   phaseFor,
   type MacroCycle,
@@ -18,6 +20,7 @@ import {
   sessionProfile,
   suggestedProfile,
 } from './planning';
+import { currentUnitType, leadingTrainingAreas } from './training-areas';
 import { protectedSession } from './regeneration';
 
 export interface SessionAppointmentQuery {
@@ -37,7 +40,8 @@ export interface SessionPlan {
     | { kind: 'manual'; confirmWithoutSlot: true }
     | { kind: 'existing'; sessionId: string; confirmOverwrite?: true };
   name: string;
-  sessionType: string;
+  /** Deprecated compatibility input. */
+  sessionType?: string;
   plannedDuration: number;
   mesocycleId?: string | null;
   acceptSuggestedProfile?: boolean;
@@ -119,10 +123,12 @@ export function findSessionAppointments(
       ((cycle.startDate <= to && cycle.endDate >= from) ||
         cycle.sessions.some((session) => session.date >= from && session.date <= to)),
   );
-  const categories = sharePlanningText
-    ? (snapshot.sessionTypes ?? DEFAULT_CATEGORY_CATALOG)
-    : DEFAULT_CATEGORY_CATALOG;
-  const knownTypes = new Set(categories.map(({ code }) => code));
+  const categories = sharePlanningText ? (snapshot.unitTypes ?? UNIT_TYPES) : UNIT_TYPES;
+  const areas = sharePlanningText ? (snapshot.trainingAreas ?? TRAINING_AREAS) : TRAINING_AREAS;
+  const legacyTypes = sharePlanningText
+    ? (snapshot.sessionTypes ?? DEFAULT_SESSION_TYPES)
+    : DEFAULT_SESSION_TYPES;
+  const knownTypes = new Set(legacyTypes.map(({ code }) => code));
   const appointments = cycles.flatMap((cycle) => {
     const existing = cycle.sessions.filter(
       (session) =>
@@ -140,6 +146,9 @@ export function findSessionAppointments(
         startTime: session.startTime,
         plannedDuration: session.plannedDuration,
         sessionType: knownTypes.has(session.sessionType) ? session.sessionType : undefined,
+        leadingTrainingAreas: leadingTrainingAreas(session.contents, areas, categories).map(
+          ({ id, name }) => ({ id, name }),
+        ),
         status: session.status,
         requiresOverwrite: protectedSession(cycle, session),
         ...appointmentPhaseContext(cycle, session.date, session.mesoCycleId, sharePlanningText),
@@ -160,7 +169,7 @@ export function findSessionAppointments(
           date: row.date,
           startTime: row.startTime,
           plannedDuration: row.duration,
-          sessionType: knownTypes.has(row.sessionType) ? row.sessionType : undefined,
+          leadingTrainingAreas: [],
           reduced: row.reduced,
           ...appointmentPhaseContext(cycle, row.date, null, sharePlanningText),
           plannedProfile: null,
@@ -183,10 +192,13 @@ export function findSessionAppointments(
         : {}),
       ...(sharePlanningText ? { name: cycle.name } : {}),
     })),
-    sessionTypes: categories
-      .filter(({ scope }) => scope === 'sessionAndContent')
-      .map(({ code, name }) => ({ code, name })),
-    blockTypes: categories.map(({ code, name }) => ({ code, name })),
+    sessionTypes: legacyTypes.map(({ code, name }) => ({ code, name })),
+    trainingAreas: areas.map(({ id, name }) => ({ id, name })),
+    blockTypes: categories.map(({ code, name, trainingAreaId }) => ({
+      code,
+      name,
+      trainingAreaId,
+    })),
     appointments: appointments.sort(
       (a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime),
     ),
@@ -204,7 +216,7 @@ export function projectSessionPlan(
   const matches = cycle.sessions.filter(
     (session) => session.date === date && session.startTime === startTime,
   );
-  const draft = { date, startTime, name, sessionType, plannedDuration };
+  const draft = { date, startTime, name, plannedDuration };
   let previous: Session | undefined;
   let session: Session;
   if (target.kind === 'existing') {
@@ -240,8 +252,9 @@ export function projectSessionPlan(
     }
   }
 
-  if (!name.trim() || !sessionTypes.includes(sessionType))
-    throw new Error('Bitte Name und gültigen Schwerpunkt der Trainingseinheit wählen.');
+  if (!name.trim()) throw new Error('Bitte einen Namen für die Trainingseinheit eingeben.');
+  if (sessionType !== undefined && !sessionTypes.includes(sessionType))
+    throw new Error('Unbekannter historischer Einheitentyp.');
   if (plan.mesocycleId !== undefined) {
     const phase = cycle.mesocycles.find(({ id }) => id === plan.mesocycleId);
     if (plan.mesocycleId !== null && !phase)
@@ -258,8 +271,9 @@ export function projectSessionPlan(
   }
   let offset = 0;
   const contents = plan.blocks.map((block) => {
-    const category = block.category ?? sessionType;
-    if (!contentCategories.includes(category)) throw new Error('Unbekannter Trainingsblocktyp.');
+    const category = currentUnitType(block.category ?? '');
+    if (category && !contentCategories.includes(category))
+      throw new Error('Unbekannter Trainingsblocktyp.');
     const content = {
       ...newContent(offset, block.durationMinutes, block.content.trim()),
       category,
@@ -274,7 +288,6 @@ export function projectSessionPlan(
     throw new Error('Die Gesamtdauer der Trainingsblöcke überschreitet die geplante Dauer.');
   Object.assign(session, {
     name: name.trim(),
-    sessionType,
     plannedDuration,
     contents,
     manuallyModified: true,

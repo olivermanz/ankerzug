@@ -1,6 +1,7 @@
 import { gameName } from '../games/games';
 import { Game, MacroCycle, PHASES, POLICIES, WEEKDAYS } from '../models';
 import { SESSION_STATUS_LABELS } from '../planning-views';
+import { leadingTrainingAreas } from '../training-areas';
 
 export const chronologicalSessions = (cycle: MacroCycle) =>
   [...cycle.sessions].sort(
@@ -69,6 +70,12 @@ export function planSections(c: MacroCycle, games: Game[] = []): PlanSection[] {
         `Mesozyklus: ${c.mesocycles.find((x) => x.id === s.mesoCycleId)?.name ?? 'Ohne Mesozyklus'}`,
         `Pfeile: ${s.plannedArrowCount ?? 'offen'}`,
         `Umfang ${s.volume ?? 'offen'} · Intensität ${s.intensity ?? 'offen'} · Spezifität ${s.competitionSpecificity ?? 'offen'} (1–5)`,
+        ...text(
+          'Führende Trainingsbereiche',
+          leadingTrainingAreas(s.contents)
+            .map(({ name }) => name)
+            .join(', '),
+        ),
         ...text('Notiz', s.notes),
         ...s.contents.flatMap((b, i) => [
           `${i + 1}. +${b.startOffsetMinutes} min · ${b.durationMinutes} min · ${b.category}`,
@@ -118,6 +125,7 @@ export function csvPlan(c: MacroCycle): string {
     'Mesozyklus',
     'Blockstart (min)',
     'Kategorie',
+    'Führende Trainingsbereiche',
     'Ziele',
     'Inhalte',
     'Material',
@@ -188,6 +196,9 @@ export function csvPlan(c: MacroCycle): string {
       'Status / Priorität': SESSION_STATUS_LABELS[s.status],
       'Dauer (min)': s.plannedDuration,
       Mesozyklus: phase,
+      'Führende Trainingsbereiche': leadingTrainingAreas(s.contents)
+        .map(({ name }) => name)
+        .join(', '),
       'Geplante Pfeile': s.plannedArrowCount,
       Notiz: s.notes,
       'Umfang (1–5)': s.volume,

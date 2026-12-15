@@ -1,0 +1,128 @@
+[
+  {
+    "id": "5eb62c38-64ac-4f5a-83fd-a42fee1c8a63",
+    "code": "ET",
+    "name": "Elementetraining",
+    "trainingAreaId": "0e4b4513-a8aa-5c55-97b8-b1eb1ab50e1b"
+  },
+  {
+    "id": "910e07af-0588-4196-b4e2-b3279c55e6fa",
+    "code": "BAT",
+    "name": "Bewegungsablauftraining",
+    "trainingAreaId": "0e4b4513-a8aa-5c55-97b8-b1eb1ab50e1b"
+  },
+  {
+    "id": "83179128-8c71-5942-905d-6f0086362150",
+    "code": "TRT",
+    "name": "Trefferbildtraining",
+    "trainingAreaId": "0e4b4513-a8aa-5c55-97b8-b1eb1ab50e1b"
+  },
+  {
+    "id": "6b8fa976-0d97-53a9-8dd9-0bc41501a2cb",
+    "code": "RYT",
+    "name": "Rhythmustraining",
+    "trainingAreaId": "0e4b4513-a8aa-5c55-97b8-b1eb1ab50e1b"
+  },
+  {
+    "id": "b63a97ce-2f91-54a3-b5bc-eeeff19cb903",
+    "code": "WST",
+    "name": "Windsimulationstraining",
+    "trainingAreaId": "21c2bdbb-66d6-578b-b543-bbc409b97dfd"
+  },
+  {
+    "id": "2fa2b13f-a8ac-5c90-82dd-ad8e5d00667c",
+    "code": "AHT",
+    "name": "Anhaltetraining",
+    "trainingAreaId": "21c2bdbb-66d6-578b-b543-bbc409b97dfd"
+  },
+  {
+    "id": "f6a914dc-f2c4-55f4-8561-0c364af4dfc1",
+    "code": "RTT",
+    "name": "Rotationstraining",
+    "trainingAreaId": "21c2bdbb-66d6-578b-b543-bbc409b97dfd"
+  },
+  {
+    "id": "f32781bb-6271-50d7-a7f8-945386ed36cd",
+    "code": "APT",
+    "name": "Allgemeines Psychologisches Training",
+    "trainingAreaId": "1c83e136-bc68-5236-8b86-78a874d7de60"
+  },
+  {
+    "id": "021fa7bb-f076-5fa4-9c94-8a581ae1cdf9",
+    "code": "SPT",
+    "name": "Spezifisches Psychologisches Training",
+    "trainingAreaId": "1c83e136-bc68-5236-8b86-78a874d7de60"
+  },
+  {
+    "id": "9eba6512-429c-5d9f-8f13-81f287eb99ad",
+    "code": "AAT",
+    "name": "Allgemeines Athletiktraining",
+    "trainingAreaId": "35995eee-690c-508c-9541-db172a18325c"
+  },
+  {
+    "id": "c95ec518-6cbe-54ec-8a60-43198a5a9333",
+    "code": "SAT",
+    "name": "Spezifisches Athletiktraining",
+    "trainingAreaId": "35995eee-690c-508c-9541-db172a18325c"
+  },
+  {
+    "id": "280d5827-04c7-57fe-bb0f-4284473dbc9e",
+    "code": "AKT",
+    "name": "Allgemeines Koordinationstraining",
+    "trainingAreaId": "79f69d0c-9db4-5600-af83-4c0e019d346f"
+  },
+  {
+    "id": "56bdbc03-6c43-58ff-8d79-0231c5daec91",
+    "code": "SKT",
+    "name": "Spezifisches Koordinationstraining",
+    "trainingAreaId": "79f69d0c-9db4-5600-af83-4c0e019d346f"
+  },
+  {
+    "id": "b34157c2-90a0-58ca-875f-675d0c76c465",
+    "code": "WKT",
+    "name": "Wettkampftraining",
+    "trainingAreaId": "3d60b09e-55ce-5608-a264-703f314458ec"
+  },
+  {
+    "id": "0971163c-66a6-4d53-98ec-72098d23cf86",
+    "code": "M-T",
+    "name": "Material/Tuning",
+    "trainingAreaId": null
+  },
+  {
+    "id": "f159359a-33f0-405e-bca8-18e183bba022",
+    "code": "LK",
+    "name": "Leistungskontrolle",
+    "trainingAreaId": null
+  },
+  {
+    "id": "8a4cae06-22af-5d29-9428-40607279c2a2",
+    "code": "Aufwärmen/Einschießen",
+    "name": "Aufwärmen/Einschießen",
+    "trainingAreaId": null
+  },
+  {
+    "id": "9f5b11f5-e70d-4109-9296-8e3159c65e65",
+    "code": "Cool-down",
+    "name": "Cool-down",
+    "trainingAreaId": null
+  },
+  {
+    "id": "1ed3d0f9-41fb-4d2e-9294-2ae8ba507983",
+    "code": "Spiel",
+    "name": "Spiel",
+    "trainingAreaId": null
+  },
+  {
+    "id": "d79bce41-d560-48ce-911c-4c79536f655f",
+    "code": "Pause",
+    "name": "Pause",
+    "trainingAreaId": null
+  },
+  {
+    "id": "d075de3b-efaa-45a3-8944-e6e0ff08b2b3",
+    "code": "Sonstiges",
+    "name": "Sonstiges",
+    "trainingAreaId": null
+  }
+]

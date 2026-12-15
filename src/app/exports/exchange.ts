@@ -4,7 +4,7 @@ import { isManualSession, manualOccurrenceKey, validateWorkspace } from '../plan
 
 export interface MacroCyclePackage {
   kind: 'ankerzug-macrocycle';
-  formatVersion: 1 | 2 | 3;
+  formatVersion: 1 | 2 | 3 | 4;
   dataVersion: 2;
   cycle: MacroCycle;
   templates: Template[];
@@ -28,7 +28,7 @@ export function macroCyclePackage(
   const packet = structuredClone<MacroCyclePackage>({
     ...(closedGames.length ? { games: closedGames } : {}),
     kind: 'ankerzug-macrocycle',
-    formatVersion: cycle.individualPlans?.length ? 3 : closedGames.length ? 2 : 1,
+    formatVersion: cycle.individualPlans?.length ? 4 : closedGames.length ? 2 : 1,
     dataVersion: 2,
     cycle,
     templates: selected,
@@ -81,7 +81,7 @@ export function importPreview(
 ): ImportPreview {
   if (
     source.kind !== 'ankerzug-macrocycle' ||
-    ![1, 2, 3].includes(source.formatVersion) ||
+    ![1, 2, 3, 4].includes(source.formatVersion) ||
     (source.formatVersion === 1 && !!source.games?.length) ||
     (source.formatVersion < 3 && !!source.cycle.individualPlans?.length) ||
     source.dataVersion !== 2

@@ -37,6 +37,24 @@ pub(crate) fn migrate(transaction: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn migrate_unit_types(transaction: &Transaction<'_>) -> Result<()> {
+    let mut statement =
+        transaction.prepare("SELECT DISTINCT session_type FROM individual_training_tasks")?;
+    let codes = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut update = transaction.prepare(
+        "UPDATE individual_training_tasks SET session_type = ?1 WHERE session_type = ?2",
+    )?;
+    for old in codes {
+        let current = crate::content_categories::current_code(&old);
+        if current != old {
+            update.execute(params![current, old])?;
+        }
+    }
+    Ok(())
+}
+
 // Use the wire codes for enum columns to keep the repository and DTOs aligned.
 fn code(value: &impl Serialize) -> Result<String> {
     match serde_json::to_value(value) {
@@ -227,7 +245,7 @@ pub(crate) fn fixture_plans() -> Vec<IndividualTrainingPlan> {
                 "endDate": null,
                 "arrowCount": 0,
                 "description": "Linie halten",
-                "sessionType": "BAT-WE",
+                "sessionType": "WKT",
                 "status": "open"
             },
             {

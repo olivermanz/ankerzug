@@ -1,4 +1,4 @@
-use crate::{content_categories, individual_training, models::*, session_types};
+use crate::{content_categories, individual_training, models::*, session_types, training_areas};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{
@@ -61,10 +61,18 @@ fn from_document(
     document: StoredDocument,
     plans: Option<individual_training::PlansByCycle>,
 ) -> Result<Snapshot> {
+    from_document_with_catalog(document, plans, true)
+}
+
+fn from_document_with_catalog(
+    document: StoredDocument,
+    plans: Option<individual_training::PlansByCycle>,
+    current_catalog: bool,
+) -> Result<Snapshot> {
     if document.schema_version != 2 {
         return Err(stored("Nicht unterstützte Datenbankversion."));
     }
-    let mut payload = normalized_payload_value(&document.payload)?;
+    let mut payload = normalized_payload_value(&document.payload, current_catalog)?;
     if plans.is_some()
         && let Some(object) = payload.as_object_mut()
     {
@@ -84,20 +92,27 @@ fn from_document(
             .map_err(|_| stored("Ungültige gespeicherte Revision."))?,
         workspace,
         session_types: Vec::new(),
+        training_areas: Vec::new(),
+        unit_types: Vec::new(),
     })
 }
 /// Upgrades the former fixed VP1/VP2/WP/UWV/UEP records before strict serde validation.
 fn normalize_payload(payload: &str) -> Result<String> {
-    serde_json::to_string(&normalized_payload_value(payload)?).map_err(|e| stored(&e.to_string()))
+    serde_json::to_string(&normalized_payload_value(payload, false)?)
+        .map_err(|e| stored(&e.to_string()))
 }
 
-fn normalized_payload_value(payload: &str) -> Result<serde_json::Value> {
+fn normalized_payload_value(payload: &str, current_catalog: bool) -> Result<serde_json::Value> {
     let mut value: serde_json::Value = serde_json::from_str(payload)
         .map_err(|e| stored(&format!("Ungültige gespeicherte Daten: {e}")))?;
-    normalize_workspace_value(&mut value);
+    normalize_workspace(&mut value, current_catalog);
     Ok(value)
 }
 pub(crate) fn normalize_workspace_value(value: &mut serde_json::Value) {
+    normalize_workspace(value, true);
+}
+
+fn normalize_workspace(value: &mut serde_json::Value, current_catalog: bool) {
     // Retire the exclusive game kind: existing games support both forms.
     if let Some(games) = value
         .get_mut("games")
@@ -112,7 +127,7 @@ pub(crate) fn normalize_workspace_value(value: &mut serde_json::Value) {
             }
         }
     }
-    normalize_training_types(value);
+    normalize_training_types(value, current_catalog);
     if let Some(cycles) = value
         .get_mut("cycles")
         .and_then(serde_json::Value::as_array_mut)
@@ -249,7 +264,7 @@ pub(crate) fn normalize_workspace_value(value: &mut serde_json::Value) {
 }
 
 /// Converts historical training type values before deserialization.
-fn normalize_training_types(value: &mut serde_json::Value) {
+fn normalize_training_types(value: &mut serde_json::Value, current_catalog: bool) {
     fn normalize_type(value: &mut serde_json::Value) {
         let Some(session_type) = value.as_str() else {
             return;
@@ -270,7 +285,7 @@ fn normalize_training_types(value: &mut serde_json::Value) {
         *value = serde_json::Value::String(canonical.into());
     }
 
-    fn normalize_contents(owner: &mut serde_json::Value) {
+    fn normalize_contents(owner: &mut serde_json::Value, current_catalog: bool) {
         let Some(blocks) = owner
             .get_mut("contents")
             .and_then(serde_json::Value::as_array_mut)
@@ -279,7 +294,11 @@ fn normalize_training_types(value: &mut serde_json::Value) {
         };
         for block in blocks {
             if let Some(code) = block.get("category").and_then(serde_json::Value::as_str) {
-                let canonical = content_categories::canonical_code(code);
+                let canonical = if current_catalog {
+                    content_categories::current_code(code)
+                } else {
+                    content_categories::canonical_code(code)
+                };
                 if canonical != code {
                     block["category"] = canonical.into();
                 }
@@ -287,17 +306,17 @@ fn normalize_training_types(value: &mut serde_json::Value) {
         }
     }
 
-    fn normalize_owner(owner: &mut serde_json::Value) {
+    fn normalize_owner(owner: &mut serde_json::Value, current_catalog: bool) {
         if let Some(value) = owner.get_mut("sessionType") {
             normalize_type(value);
         }
-        normalize_contents(owner);
+        normalize_contents(owner, current_catalog);
     }
 
     let normalize_session = |session: &mut serde_json::Value| {
-        normalize_owner(session);
+        normalize_owner(session, current_catalog);
         if let Some(baseline) = session.get_mut("generationBaseline") {
-            normalize_owner(baseline);
+            normalize_owner(baseline, current_catalog);
         }
     };
 
@@ -319,6 +338,27 @@ fn normalize_training_types(value: &mut serde_json::Value) {
                     }
                 }
             }
+            if current_catalog
+                && let Some(plans) = cycle
+                    .get_mut("individualPlans")
+                    .and_then(serde_json::Value::as_array_mut)
+            {
+                for plan in plans {
+                    if let Some(tasks) = plan
+                        .get_mut("tasks")
+                        .and_then(serde_json::Value::as_array_mut)
+                    {
+                        for task in tasks {
+                            if let Some(value) = task.get_mut("sessionType") {
+                                normalize_type(value);
+                                if let Some(code) = value.as_str() {
+                                    *value = content_categories::current_code(code).into();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(sessions) = cycle
                 .get_mut("sessions")
                 .and_then(serde_json::Value::as_array_mut)
@@ -334,10 +374,43 @@ fn normalize_training_types(value: &mut serde_json::Value) {
         .and_then(serde_json::Value::as_array_mut)
     {
         for template in templates {
-            normalize_owner(template);
+            normalize_owner(template, current_catalog);
         }
     }
 }
+fn normalize_unit_types_for_write(workspace: &mut Workspace) -> Result<()> {
+    fn normalize_blocks(blocks: &mut [Content]) {
+        for block in blocks {
+            let code = content_categories::current_code(&block.category);
+            if code != block.category {
+                block.category = code.into();
+            }
+        }
+    }
+    for template in &mut workspace.templates {
+        normalize_blocks(&mut template.contents);
+    }
+    for cycle in &mut workspace.cycles {
+        for session in &mut cycle.sessions {
+            normalize_blocks(&mut session.contents);
+            if let Some(baseline) = &mut session.generation_baseline {
+                normalize_blocks(&mut baseline.contents);
+            }
+        }
+        for task in cycle
+            .individual_plans
+            .iter_mut()
+            .flat_map(|plan| &mut plan.tasks)
+        {
+            let code = content_categories::current_code(task.session_type.as_str());
+            if code != task.session_type.as_str() {
+                task.session_type = SessionType::try_from(code.to_owned()).map_err(invalid)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn to_payload(workspace: &Workspace) -> Result<String> {
     validate(workspace)?;
     let payload = serde_json::to_string(workspace).map_err(|e| invalid(&e.to_string()))?;
@@ -353,6 +426,7 @@ fn to_live_payload(workspace: &mut Workspace) -> Result<String> {
     // Apply the workspace size limit before detaching the palette and individual plans.
     to_payload(workspace)?;
     let colors = std::mem::take(&mut workspace.session_type_colors);
+    let area_colors = std::mem::take(&mut workspace.training_area_colors);
     let plans: Vec<_> = workspace
         .cycles
         .iter_mut()
@@ -378,6 +452,7 @@ fn to_live_payload(workspace: &mut Workspace) -> Result<String> {
     })
     .map_err(|error| invalid(&error.to_string()));
     workspace.session_type_colors = colors;
+    workspace.training_area_colors = area_colors;
     for (cycle, plans) in workspace.cycles.iter_mut().zip(plans) {
         cycle.individual_plans = plans;
     }
@@ -617,6 +692,10 @@ fn contents<'a>(blocks: &'a [Content], ids: &mut HashSet<&'a str>) -> Result<()>
 /// Structural validation only: interval placement, training warnings and calculations live in Angular.
 pub fn validate(workspace: &Workspace) -> Result<()> {
     require(
+        training_areas::valid_colors(&workspace.training_area_colors),
+        "Ungültige Farben für Trainingsbereiche.",
+    )?;
+    require(
         session_types::valid_colors(&workspace.session_type_colors),
         "Ungültige Farben der Einheitentypen.",
     )?;
@@ -767,6 +846,24 @@ pub fn validate(workspace: &Workspace) -> Result<()> {
         let slot_ids: HashSet<_> = cycle.slots.iter().map(|s| &s.id).collect();
         for phase in &cycle.mesocycles {
             identifier(&phase.id, &mut ids)?;
+            let mut targeted_areas = HashSet::new();
+            let mut total_hundredths = 0.0;
+            for target in &phase.training_area_targets {
+                let hundredths = target.percent * 100.0;
+                let rounded = hundredths.round();
+                require(
+                    training_areas::exists(&target.training_area_id)
+                        && targeted_areas.insert(&target.training_area_id)
+                        && (0.0..=100.0).contains(&target.percent)
+                        && (hundredths - rounded).abs() < 1e-9,
+                    "Ungültiger Zielwert für einen Trainingsbereich.",
+                )?;
+                total_hundredths += rounded;
+            }
+            require(
+                total_hundredths <= 10_000.0,
+                "Die Zielwerte eines Mesozyklus dürfen zusammen höchstens 100 % ergeben.",
+            )?;
             require(
                 phase
                     .default_template_id
@@ -942,14 +1039,41 @@ fn load_snapshot(connection: &Connection) -> Result<Snapshot> {
                 revision: 0,
                 workspace,
                 session_types: Vec::new(),
+                training_areas: Vec::new(),
+                unit_types: Vec::new(),
             }
         }
     };
-    snapshot.session_types = session_types::load(connection)?;
+    snapshot.session_types = session_types::load(connection, true)?;
+    snapshot.training_areas = training_areas::load_areas(connection)?;
+    snapshot.workspace.training_area_colors = snapshot
+        .training_areas
+        .iter()
+        .map(|area| (area.id.clone(), area.color.clone()))
+        .collect();
+    snapshot.unit_types = training_areas::load_types(connection)?;
     snapshot.workspace.session_type_colors = session_types::colors(&snapshot.session_types)?;
-    content_categories::verify(connection, &snapshot.workspace, &snapshot.session_types)?;
+    content_categories::verify(
+        connection,
+        &snapshot.workspace,
+        type_refs(&snapshot.unit_types),
+    )?;
     Ok(snapshot)
 }
+fn type_refs(types: &[training_areas::UnitType]) -> impl Iterator<Item = (&str, &str)> {
+    types
+        .iter()
+        .map(|kind| (kind.code.as_str(), kind.id.as_str()))
+}
+
+fn legacy_type_refs(
+    types: &[session_types::SessionTypeDefinition],
+) -> impl Iterator<Item = (&str, &str)> {
+    types
+        .iter()
+        .map(|kind| (kind.code.as_str(), kind.id.as_str()))
+}
+
 pub(crate) fn has_inline_attachments(workspace: &Workspace) -> bool {
     workspace
         .games
@@ -978,7 +1102,29 @@ pub(crate) fn attachment_index(workspace: &Workspace) -> HashMap<&str, (&str, bo
         .collect()
 }
 
-const SQLITE_SCHEMA_VERSION: u32 = 11;
+const SQLITE_SCHEMA_VERSION: u32 = 12;
+
+fn migrate_training_areas(transaction: &rusqlite::Transaction<'_>) -> Result<()> {
+    session_types::seed_if_empty(transaction)?;
+    let legacy_types = session_types::load(transaction, false)?;
+    let document_before = document(transaction)?;
+    if let Some(document) = document_before {
+        let payload = serde_json::to_string(&normalized_payload_value(&document.payload, true)?)
+            .map_err(|error| stored(&error.to_string()))?;
+        let plans = individual_training::load(transaction)?;
+        let old = from_document_with_catalog(document, Some(plans), false)?;
+        content_categories::verify(transaction, &old.workspace, legacy_type_refs(&legacy_types))?;
+        transaction.execute("UPDATE documents SET payload = ?1 WHERE id = 1", [payload])?;
+    }
+    training_areas::migrate(transaction)?;
+    individual_training::migrate_unit_types(transaction)?;
+    if let Some(document) = document(transaction)? {
+        let snapshot = from_document(document, Some(individual_training::load(transaction)?))?;
+        let types = training_areas::load_types(transaction)?;
+        content_categories::replace_changed(transaction, &snapshot.workspace, type_refs(&types))?;
+    }
+    Ok(())
+}
 
 pub struct Store {
     connection: Connection,
@@ -1236,18 +1382,23 @@ impl Store {
                 content_categories::create_table(&transaction)?;
                 if let Some(document) = document(&transaction)? {
                     let plans = individual_training::load(&transaction)?;
-                    let snapshot = from_document(document, Some(plans))?;
-                    let catalog = session_types::load(&transaction)?;
+                    let snapshot = from_document_with_catalog(document, Some(plans), false)?;
+                    let catalog = session_types::load(&transaction, false)?;
                     content_categories::replace_changed(
                         &transaction,
                         &snapshot.workspace,
-                        &catalog,
+                        legacy_type_refs(&catalog),
                     )?;
                 }
+                transaction.pragma_update(None, "user_version", 11)?;
+                version = 11;
+            }
+            if version == 11 {
+                migrate_training_areas(&transaction)?;
                 transaction.pragma_update(None, "user_version", SQLITE_SCHEMA_VERSION)?;
                 version = SQLITE_SCHEMA_VERSION;
             } else if version == SQLITE_SCHEMA_VERSION {
-                session_types::seed_if_empty(&transaction)?;
+                training_areas::seed_if_empty(&transaction)?;
             }
             transaction.commit()?;
         }
@@ -1356,6 +1507,7 @@ impl Store {
         require_all: bool,
         mut read: impl FnMut(&Connection, &str) -> Result<Option<Vec<u8>>>,
     ) -> Result<Snapshot> {
+        normalize_unit_types_for_write(&mut workspace)?;
         let payload = to_live_payload(&mut workspace)?;
         let mut attachment_index = attachment_index(&workspace);
         let transaction = self
@@ -1374,18 +1526,23 @@ impl Store {
         let previous_plans = individual_training::load(&transaction)?;
         if recovery && let Some(previous) = previous {
             let old_revision = previous.revision;
-            let colors = session_types::colors(&session_types::load(&transaction)?)?;
+            let colors = session_types::colors(&session_types::load(&transaction, true)?)?;
+            let area_colors: training_areas::Colors = training_areas::load_areas(&transaction)?
+                .into_iter()
+                .map(|area| (area.id, area.color))
+                .collect();
             let old_payload = if previous_plans.is_empty() {
                 // Keep the original payload recoverable even if restoring over a damaged document.
                 let colors = serde_json::to_string(&colors).map_err(|e| stored(&e.to_string()))?;
                 transaction.query_row(
-                    "SELECT json_set(?1, '$.sessionTypeColors', json(?2))",
-                    params![previous.payload, colors],
+                    "SELECT json_set(?1, '$.sessionTypeColors', json(?2), '$.trainingAreaColors', json(?3))",
+                    params![previous.payload, colors, serde_json::to_string(&area_colors).map_err(|e| stored(&e.to_string()))?],
                     |row| row.get::<_, String>(0),
                 )?
             } else {
                 let mut snapshot = from_document(previous, Some(previous_plans.clone()))?;
                 snapshot.workspace.session_type_colors = colors;
+                snapshot.workspace.training_area_colors = area_colors;
                 to_payload(&snapshot.workspace)?
             };
             transaction.execute(
@@ -1440,15 +1597,20 @@ impl Store {
             "PDF-Anhang fehlt im lokalen Speicher.",
         )?;
         individual_training::replace_changed(&transaction, &previous_plans, &workspace)?;
-        session_types::save_colors(&transaction, &workspace.session_type_colors)?;
-        let session_types = session_types::load(&transaction)?;
+        session_types::save_colors(&transaction, &workspace.session_type_colors, true)?;
+        training_areas::save_colors(&transaction, &workspace.training_area_colors)?;
+        let session_types = session_types::load(&transaction, true)?;
+        let training_areas = training_areas::load_areas(&transaction)?;
+        let unit_types = training_areas::load_types(&transaction)?;
         transaction.execute("INSERT INTO documents (id, schema_version, revision, payload) VALUES (1, 2, ?1, ?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, payload=excluded.payload", params![revision as i64, payload])?;
-        content_categories::replace_changed(&transaction, &workspace, &session_types)?;
+        content_categories::replace_changed(&transaction, &workspace, type_refs(&unit_types))?;
         transaction.commit()?;
         Ok(Snapshot {
             revision,
             workspace,
             session_types,
+            training_areas,
+            unit_types,
         })
     }
     pub(crate) fn export_backup(&mut self, path: &Path) -> Result<()> {
@@ -1583,7 +1745,7 @@ mod tests {
         store
             .connection
             .execute_batch(
-                "DROP TABLE content_category_refs; DROP TABLE general_preferences; DROP TABLE session_types; PRAGMA user_version=8;",
+                "DROP TABLE content_category_refs; DROP TABLE general_preferences; DROP TABLE session_types; DROP TABLE legacy_session_types; DROP TABLE training_areas; PRAGMA user_version=8;",
             )
             .unwrap();
         drop(store);
@@ -1764,7 +1926,9 @@ mod tests {
             let expected_live = if version == 1 {
                 crate::legacy::convert(&live.to_string()).unwrap()
             } else {
-                serde_json::from_value::<Workspace>(live.clone()).unwrap()
+                let mut expected = live.clone();
+                normalize_workspace_value(&mut expected);
+                serde_json::from_value::<Workspace>(expected).unwrap()
             };
             let mut expected_recovery = expected_live.clone();
             expected_recovery.cycles[0].name = "Retained recovery record".into();
@@ -1971,7 +2135,14 @@ mod tests {
         assert_eq!(value["games"][0]["single"], false);
     }
     fn workspace() -> Workspace {
-        serde_json::from_str::<Backup>(FIXTURE).unwrap().workspace
+        let mut value: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        normalize_workspace_value(&mut value["workspace"]);
+        serde_json::from_value(value["workspace"].take()).unwrap()
+    }
+
+    fn with_area_colors(workspace: &mut serde_json::Value) {
+        workspace["trainingAreaColors"] =
+            serde_json::to_value(training_areas::default_colors()).unwrap();
     }
     fn store() -> Store {
         Store::from_connection(Connection::open_in_memory().unwrap()).unwrap()
@@ -2375,6 +2546,63 @@ mod tests {
     }
 
     #[test]
+    fn mesocycle_training_targets_round_trip_and_invalid_targets_roll_back() {
+        let mut store = store();
+        let legacy = store.restore(FIXTURE, 0).unwrap();
+        assert!(
+            legacy.workspace.cycles[0].mesocycles[0]
+                .training_area_targets
+                .is_empty()
+        );
+        let mut workspace = legacy.workspace;
+        let areas = &legacy.training_areas;
+        let targets = vec![
+            TrainingAreaTarget {
+                training_area_id: areas[0].id.clone(),
+                percent: 60.01,
+            },
+            TrainingAreaTarget {
+                training_area_id: areas[1].id.clone(),
+                percent: 39.99,
+            },
+        ];
+        workspace.cycles[0].mesocycles[0].training_area_targets = targets.clone();
+        save(&mut store, workspace, 1).unwrap();
+        let backup = store.backup().unwrap();
+        let restored = store.restore(&backup, 2).unwrap();
+        assert_eq!(
+            restored.workspace.cycles[0].mesocycles[0].training_area_targets,
+            targets
+        );
+
+        for invalid_target in [
+            TrainingAreaTarget {
+                percent: 40.0,
+                ..targets[1].clone()
+            },
+            TrainingAreaTarget {
+                percent: 39.991,
+                ..targets[1].clone()
+            },
+            TrainingAreaTarget {
+                percent: -1.0,
+                ..targets[1].clone()
+            },
+            TrainingAreaTarget {
+                training_area_id: "missing".into(),
+                ..targets[1].clone()
+            },
+            targets[0].clone(),
+        ] {
+            let mut workspace = restored.workspace.clone();
+            workspace.cycles[0].mesocycles[0].training_area_targets[1] = invalid_target;
+            assert!(save(&mut store, workspace, 3).is_err());
+        }
+        assert_eq!(store.load().unwrap().revision, 3);
+        assert_eq!(store.backup().unwrap(), backup);
+    }
+
+    #[test]
     fn mesocycle_colors_persist_and_restore_with_compatible_defaults() {
         for color in ["grey", "lightGreen", "darkGreen", "blue", "orange", "red"] {
             let mut data = serde_json::from_str::<serde_json::Value>(FIXTURE).unwrap();
@@ -2425,7 +2653,7 @@ mod tests {
         save(&mut store, data.clone(), 0).unwrap();
         store
             .connection
-            .execute_batch("DROP TABLE content_category_refs; DROP TABLE session_types; PRAGMA user_version=9;")
+            .execute_batch("DROP TABLE content_category_refs; DROP TABLE session_types; DROP TABLE legacy_session_types; DROP TABLE training_areas; PRAGMA user_version=9;")
             .unwrap();
         store
             .connection
@@ -2460,7 +2688,7 @@ mod tests {
         store
             .connection
             .execute(
-                "UPDATE session_types SET name = 'Lokaler Name' WHERE code = 'BAT'",
+                "UPDATE legacy_session_types SET name = 'Lokaler Name' WHERE code = 'BAT'",
                 [],
             )
             .unwrap();
@@ -2548,6 +2776,8 @@ mod tests {
             let mut original = store();
             original.restore(&backup.to_string(), 0).unwrap();
             let workspace = serde_json::to_value(original.load().unwrap().workspace).unwrap();
+            normalize_workspace_value(&mut backup["workspace"]);
+            with_area_colors(&mut backup["workspace"]);
             assert_eq!(workspace, backup["workspace"]);
             let mut restored = store();
             restored.restore(&original.backup().unwrap(), 0).unwrap();
@@ -2644,6 +2874,9 @@ mod tests {
             .connection
             .execute_batch(
                 "DROP TABLE content_category_refs;
+             DROP TABLE session_types;
+             DROP TABLE training_areas;
+             ALTER TABLE legacy_session_types RENAME TO session_types;
              DELETE FROM session_types WHERE scope = 'contentOnly';
              ALTER TABLE session_types DROP COLUMN scope;
              PRAGMA user_version=10;",
@@ -2688,14 +2921,14 @@ mod tests {
         };
         let category_id = |code: &str| -> Option<String> {
             snapshot
-                .session_types
+                .unit_types
                 .iter()
                 .find(|row| row.code == code)
                 .map(|row| row.id.clone())
         };
         assert_eq!(
             lookup(&store, "session", &block_id),
-            category_id("Aufwärmen")
+            category_id("Aufwärmen/Einschießen")
         );
         assert_eq!(lookup(&store, "baseline", &block_id), category_id("ET"));
         assert_eq!(
@@ -2706,9 +2939,11 @@ mod tests {
             snapshot.workspace.templates[0].contents[0].category,
             "Alter Typ"
         );
+        let migrated: serde_json::Value =
+            serde_json::from_str(&document(&store.connection).unwrap().unwrap().payload).unwrap();
         assert_eq!(
-            document(&store.connection).unwrap().unwrap().payload,
-            payload
+            migrated["cycles"][0]["sessions"][0]["contents"][0]["category"],
+            "Aufwärmen/Einschießen"
         );
         assert!(store.connection.execute(
             "UPDATE content_category_refs SET fk_category = '4a4b9d1c-8363-4651-9af0-2606b5b04079'
@@ -2728,7 +2963,7 @@ mod tests {
         assert_eq!(store.load().unwrap().revision, 4);
         assert_eq!(
             lookup(&store, "session", &block_id),
-            category_id("Aufwärmen")
+            category_id("Aufwärmen/Einschießen")
         );
 
         store
@@ -2743,25 +2978,125 @@ mod tests {
     }
 
     #[test]
+    fn v11_training_area_migration_preserves_blocks_tasks_and_manual_baselines() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("v11.sqlite3");
+        let store = Store::open(&path).unwrap();
+        return_to_v10(&store);
+
+        let fixture: Backup =
+            serde_json::from_str(include_str!("../../fixtures/workspace-regeneration.json"))
+                .unwrap();
+        let mut workspace = fixture.workspace;
+        let session = &mut workspace.cycles[0].sessions[0];
+        session.notes = "Manuell geplant".into();
+        session.manually_modified = true;
+        session.contents[0].category = "Aufwärmen".into();
+        let mut second = session.contents[0].clone();
+        second.id = "second-warm-up".into();
+        second.category = "Einschießen".into();
+        second.start_offset_minutes = 30;
+        second.duration_minutes = 10;
+        second.planned_arrow_count = Some(8);
+        session.contents.push(second);
+        session.generation_baseline.as_mut().unwrap().contents[0].category = "BAT-WE".into();
+        workspace.templates[0].contents[0].category = "Kraft / spezifische Kraft".into();
+        workspace.cycles[0].individual_plans = individual_training::fixture_plans();
+        workspace.cycles[0].individual_plans[0].tasks[0].session_type =
+            SessionType::try_from("KNT".to_owned()).unwrap();
+
+        let mut connection = store.connection;
+        let transaction = connection.transaction().unwrap();
+        session_types::migrate_v11(&transaction).unwrap();
+        content_categories::create_table(&transaction).unwrap();
+        let payload = to_live_payload(&mut workspace).unwrap();
+        transaction
+            .execute("INSERT INTO documents VALUES (1, 2, 8, ?1)", [&payload])
+            .unwrap();
+        individual_training::replace_changed(&transaction, &HashMap::new(), &workspace).unwrap();
+        let legacy = session_types::load(&transaction, false).unwrap();
+        let mut expected = workspace.clone();
+        // v11 resolved documented aliases while retaining their original text.
+        expected.templates[0].contents[0].category = "KAT".into();
+        content_categories::replace_changed(&transaction, &expected, legacy_type_refs(&legacy))
+            .unwrap();
+        transaction.pragma_update(None, "user_version", 11).unwrap();
+        transaction.commit().unwrap();
+        drop(connection);
+
+        let mut store = Store::open(&path).unwrap();
+        let snapshot = store.load().unwrap();
+        assert_eq!(snapshot.revision, 8);
+        assert_eq!(snapshot.training_areas.len(), 6);
+        assert!(store.connection.execute(
+            "UPDATE session_types SET training_area_id = 'ffffffff-ffff-4fff-8fff-ffffffffffff' WHERE code = 'ET'", [],
+        ).is_err());
+        expected.templates[0].contents[0].category = "SAT".into();
+        expected.cycles[0].individual_plans[0].tasks[0].session_type =
+            SessionType::try_from("SAT".to_owned()).unwrap();
+        let session = &mut expected.cycles[0].sessions[0];
+        for block in &mut session.contents {
+            block.category = "Aufwärmen/Einschießen".into();
+        }
+        session.generation_baseline.as_mut().unwrap().contents[0].category = "WKT".into();
+        assert_eq!(
+            to_payload(&snapshot.workspace).unwrap(),
+            to_payload(&expected).unwrap()
+        );
+
+        let mut edited = snapshot.workspace;
+        let id = snapshot.training_areas[0].id.clone();
+        edited
+            .training_area_colors
+            .insert(id.clone(), "invalid".into());
+        assert!(save(&mut store, edited.clone(), 8).is_err());
+        edited
+            .training_area_colors
+            .insert(id.clone(), "#123456".into());
+        store.connection.execute_batch("CREATE TRIGGER fail_plan BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT, 'write failed'); END;").unwrap();
+        assert!(save(&mut store, edited.clone(), 8).is_err());
+        assert_eq!(
+            store.load().unwrap().workspace.training_area_colors,
+            expected.training_area_colors
+        );
+        store
+            .connection
+            .execute("DROP TRIGGER fail_plan", [])
+            .unwrap();
+        save(&mut store, edited, 8).unwrap();
+        drop(store);
+        let mut reopened = Store::open(&path).unwrap();
+        assert_eq!(
+            reopened.load().unwrap().workspace.training_area_colors[&id],
+            "#123456"
+        );
+        reopened.restore(FIXTURE, 9).unwrap();
+        assert_eq!(
+            reopened.recover(10).unwrap().workspace.training_area_colors[&id],
+            "#123456"
+        );
+    }
+
+    #[test]
     fn legacy_content_types_normalize_on_database_load_and_backup_restore() {
         let mut backup: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
         let template = &mut backup["workspace"]["templates"][0];
         let source = template["contents"][0].clone();
         let aliases = [
             ("Regeneration", "Pause"),
-            ("Koordination", "KT"),
-            ("Mentaltraining", "MT"),
+            ("Koordination", "SKT"),
+            ("Mentaltraining", "SPT"),
             ("Material / Tuning", "M-T"),
             ("Technik", "ET"),
-            ("Volumentraining", "KNT"),
-            ("Kraft / spezifische Kraft", "KAT"),
+            ("Volumentraining", "SAT"),
+            ("Kraft / spezifische Kraft", "SAT"),
             ("Scoring", "LK"),
-            ("Wettkampfsimulation", "BAT-WE"),
-            ("Matchplay / Duelle", "BAT-WE"),
+            ("Wettkampfsimulation", "WKT"),
+            ("Matchplay / Duelle", "WKT"),
             ("Blank Bale / Scheibe ohne Wertung", "BAT"),
             ("Spiel", "Spiel"),
-            ("Aufwärmen", "Aufwärmen"),
-            ("Einschießen", "Einschießen"),
+            ("Aufwärmen", "Aufwärmen/Einschießen"),
+            ("Einschießen", "Aufwärmen/Einschießen"),
             ("Cool-down", "Cool-down"),
             ("Pause", "Pause"),
             ("Sonstiges", "Sonstiges"),
@@ -2797,6 +3132,7 @@ mod tests {
         let loaded = store.load().unwrap();
         let restored = store.restore(&backup.to_string(), 1).unwrap();
         let mut expected = backup["workspace"].clone();
+        with_area_colors(&mut expected);
         expected["cycles"][0]["sessions"][0]["contents"][0]["category"] = "Pause".into();
         for (index, (_, canonical)) in aliases.into_iter().enumerate() {
             expected["templates"][0]["contents"][index]["category"] = canonical.into();
@@ -2822,10 +3158,9 @@ mod tests {
         ] {
             let backup: Backup = serde_json::from_str(fixture).unwrap();
             validate(&backup.workspace).unwrap();
-            assert_eq!(
-                serde_json::to_value(backup).unwrap(),
-                serde_json::from_str::<serde_json::Value>(fixture).unwrap()
-            );
+            let mut original: serde_json::Value = serde_json::from_str(fixture).unwrap();
+            with_area_colors(&mut original["workspace"]);
+            assert_eq!(serde_json::to_value(backup).unwrap(), original);
         }
     }
     #[test]
@@ -2851,15 +3186,15 @@ mod tests {
         // Former phase references are historical, and snapshot content IDs are not live entities.
         baseline.insert("mesoCycleId".into(), "former-phase".into());
         session["generationBaseline"] = baseline.into();
-        let directory =
-            std::env::temp_dir().join(format!("ankerzug-regeneration-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let database = directory.join("plan.db");
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("plan.db");
         let original;
         {
             let mut store = Store::open(&database).unwrap();
             store.restore(&data.to_string(), 0).unwrap();
             original = store.backup().unwrap();
+            normalize_workspace_value(&mut data["workspace"]);
+            with_area_colors(&mut data["workspace"]);
             assert_eq!(
                 serde_json::from_str::<serde_json::Value>(&original).unwrap(),
                 data
@@ -2897,7 +3232,6 @@ mod tests {
             ));
             assert_eq!(store.backup().unwrap(), original);
         }
-        std::fs::remove_dir_all(directory).unwrap();
     }
     #[test]
     fn renamed_arrow_count_keeps_optional_integer_bounds() {
@@ -2988,7 +3322,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&store.backup().unwrap()).unwrap(),
-            serde_json::from_str::<serde_json::Value>(FIXTURE).unwrap()
+            serde_json::json!({"formatVersion": 2, "workspace": workspace()})
         );
     }
 
@@ -3162,7 +3496,7 @@ mod tests {
     #[test]
     fn unknown_future_schema_is_not_reset() {
         let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch("PRAGMA user_version=12").unwrap();
+        connection.execute_batch("PRAGMA user_version=13").unwrap();
         assert!(Store::from_connection(connection).is_err());
     }
     #[test]

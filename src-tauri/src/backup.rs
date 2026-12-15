@@ -83,7 +83,7 @@ pub(crate) fn write_zip(
         ));
     }
     let manifest = Backup {
-        format_version: 3,
+        format_version: 4,
         workspace,
     };
     let attachments = attachment_index(&manifest.workspace);
@@ -200,10 +200,15 @@ impl PreparedZip {
         let mut archive = ZipArchive::new(file).map_err(zip_error)?;
         check_count(archive.len().saturating_sub(1))?;
         let json = read_entry(&mut archive, MANIFEST, JSON_LIMIT)?;
-        let manifest: Backup = serde_json::from_slice(&json)
+        let mut value: serde_json::Value = serde_json::from_slice(&json)
+            .map_err(|error| invalid(&format!("Ungültiges ZIP-Backup: {error}")))?;
+        if let Some(workspace) = value.get_mut("workspace") {
+            crate::storage::normalize_workspace_value(workspace);
+        }
+        let manifest: Backup = serde_json::from_value(value)
             .map_err(|error| invalid(&format!("Ungültiges Backup-Manifest: {error}")))?;
         drop(json);
-        if manifest.format_version != 3 {
+        if ![3, 4].contains(&manifest.format_version) {
             return Err(invalid("Nicht unterstützte ZIP-Backupversion."));
         }
         let workspace = manifest.workspace;
@@ -371,6 +376,34 @@ mod tests {
     }
 
     #[test]
+    fn zip_v3_without_an_area_palette_normalizes_deprecated_types() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("legacy.ankerzug.zip");
+        let mut manifest: serde_json::Value = serde_json::from_str(LEGACY).unwrap();
+        manifest["formatVersion"] = 3.into();
+        let template = &mut manifest["workspace"]["templates"][0];
+        template["contents"][0]["category"] = "Wettkampfsimulation".into();
+        template["contents"][0]["areas"] = serde_json::json!(["ATHLETIK"]);
+        let mut writer = ZipWriter::new(File::create(&path).unwrap());
+        writer
+            .start_file(MANIFEST, SimpleFileOptions::default())
+            .unwrap();
+        serde_json::to_writer(&mut writer, &manifest).unwrap();
+        writer.finish().unwrap();
+
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        prepared(&path).restore(&mut store, 0).unwrap();
+        let snapshot = store.load().unwrap();
+        assert_eq!(
+            snapshot.workspace.training_area_colors,
+            crate::training_areas::default_colors()
+        );
+        let block = &snapshot.workspace.templates[0].contents[0];
+        assert_eq!(block.category, "WKT");
+        assert_eq!(block.areas, [crate::models::Area::ATHLETIK]);
+    }
+
+    #[test]
     fn zip_round_trip_reopens_the_database_and_recovers_previous_attachments() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("training.ankerzug.zip");
@@ -433,7 +466,7 @@ mod tests {
         for (version, name, pdf) in [
             (3, None, PDF),
             (3, Some("../unexpected.pdf".to_owned()), PDF),
-            (4, Some(entry_name(ID)), PDF),
+            (5, Some(entry_name(ID)), PDF),
             (3, Some(entry_name(ID)), b"not a PDF"),
         ] {
             let mut writer = ZipWriter::new(File::create(&path).unwrap());

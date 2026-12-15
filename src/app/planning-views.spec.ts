@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fixture from '../../fixtures/workspace-v2.json';
-import { MacroCycle } from './models';
+import { MacroCycle, TRAINING_AREAS } from './models';
+import { contentComposition, leadingTrainingAreas } from './training-areas';
 import { newContent } from './planning';
 import {
   calendarDates,
@@ -159,6 +160,11 @@ describe('planning views independent of persistence', () => {
         plannedDuration: 90,
         plannedArrowCount: null,
         contents: [b, newContent()],
+        status: 'planned',
+      },
+      {
+        ...structuredClone(base),
+        id: 'cancelled',
         status: 'cancelled',
       },
       {
@@ -186,7 +192,7 @@ describe('planning views independent of persistence', () => {
     expect(result.count).toBe(2);
     expect(result.minutes).toBe(150);
     expect(result.arrows).toEqual({ total: null, partial: 120, recorded: 1, expected: 2 });
-    expect(result.sessions).toHaveLength(3);
+    expect(result.sessions).toHaveLength(4);
     expect(result.periods.map((p) => p.id)).toEqual(['period']);
     c.sessions[1].contents.pop();
     expect(plannedPhaseSummary(c, p).arrows.total).toBe(120);
@@ -200,29 +206,60 @@ describe('planning views independent of persistence', () => {
       expected: 0,
     });
   });
-  it('derives ordered mesocycle type shares without counting moved sessions', () => {
+  it('uses the same block minutes for charts, leading areas and filters', () => {
     const c = cycle();
-    const [first] = c.mesocycles;
-    const second = { ...first, id: 'later', startDate: '2027-01-01', endDate: '2027-01-01' };
-    c.mesocycles = [second, { ...first, id: 'first', endDate: '2026-09-28' }];
-    const base = c.sessions[0];
-    c.sessions = [
-      { ...base, id: 'bat-1', mesoCycleId: 'first', sessionType: 'BAT', status: 'planned' },
-      { ...base, id: 'bat-2', mesoCycleId: 'first', sessionType: 'BAT', status: 'completed' },
-      { ...base, id: 'et', mesoCycleId: 'first', sessionType: 'ET', status: 'cancelled' },
-      { ...base, id: 'mt', mesoCycleId: 'first', sessionType: 'MT', status: 'planned' },
-      { ...base, id: 'moved', mesoCycleId: 'first', sessionType: 'LK', status: 'moved' },
-    ];
-    const before = structuredClone(c);
-    const summaries = mesocycleCompositions(c);
-    expect(summaries.map((summary) => summary.phase.id)).toEqual(['first', 'later']);
-    expect(summaries[0].days).toBe(1);
-    expect(summaries[0].segments).toEqual([
-      { sessionType: 'BAT', count: 2, share: 0.5 },
-      { sessionType: 'ET', count: 1, share: 0.25 },
-      { sessionType: 'MT', count: 1, share: 0.25 },
+    const [phase] = c.mesocycles;
+    const [base] = c.sessions;
+    const [technique, tactics] = TRAINING_AREAS;
+    const block = (category: string, minutes: number) => ({
+      ...newContent(0, minutes, category),
+      category,
+    });
+    const blocks = [block('ET', 30), block('AHT', 20), block('Aufwärmen/Einschießen', 10)];
+    base.plannedDuration = 90;
+    base.contents = blocks;
+    c.sessions.push(
+      { ...base, id: 'moved', status: 'moved', contents: [block('AHT', 120)] },
+      { ...base, id: 'cancelled', status: 'cancelled', contents: [block('WKT', 120)] },
+    );
+    const summary = mesocycleCompositions(c).find(({ phase: entry }) => entry.id === phase.id)!;
+    expect(summary.segments).toMatchObject(contentComposition(blocks));
+    expect(summary.segments.map(({ areaId, minutes }) => [areaId, minutes])).toEqual([
+      [technique.id, 30],
+      [tactics.id, 20],
+      [null, 10],
     ]);
-    expect(summaries[1].segments).toEqual([]);
-    expect(c).toEqual(before);
+    expect(leadingTrainingAreas(blocks)).toEqual([technique]);
+    const tied = [block('ET', 20), block('AHT', 20), block('Historisch', 60), block('WKT', 0)];
+    base.contents = tied;
+    expect(leadingTrainingAreas(tied)).toEqual([technique, tactics]);
+    expect(
+      filterSessions(c, {
+        ...emptySessionFilters(),
+        trainingArea: tactics.id,
+        status: 'completed',
+      }),
+    ).toEqual([base]);
+    expect(leadingTrainingAreas([])).toEqual([]);
+    expect(leadingTrainingAreas([block('LK', 90)])).toEqual([]);
+  });
+
+  it('compares block-minute shares with configured targets, including absent areas', () => {
+    const c = cycle();
+    const [phase] = c.mesocycles;
+    const [technique, tactics, thirdArea] = TRAINING_AREAS;
+    phase.trainingAreaTargets = [
+      { trainingAreaId: technique.id, percent: 60 },
+      { trainingAreaId: thirdArea.id, percent: 15 },
+    ];
+    c.sessions[0].contents = [
+      { ...newContent(0, 54, 'Technik'), category: 'ET' },
+      { ...newContent(54, 46, 'Taktik'), category: 'AHT' },
+    ];
+    expect(mesocycleCompositions(c)[0].segments).toMatchObject([
+      { areaId: technique.id, percent: 54, target: 60, deviation: -6 },
+      { areaId: tactics.id, percent: 46, target: undefined, deviation: undefined },
+      { areaId: thirdArea.id, percent: 0, target: 15, deviation: -15 },
+    ]);
   });
 });

@@ -106,7 +106,7 @@ try {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
-    assert.equal(backup?.formatVersion, 3);
+    assert.equal(backup?.formatVersion, 4);
     assert.ok(backup.workspace.cycles.some((c) => c.name === name));
     const main = run('native', { action: 'windows' }).windows.find((w) =>
       w.title.includes('Trainingsplanung'),
