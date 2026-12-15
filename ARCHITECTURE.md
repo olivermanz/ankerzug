@@ -555,8 +555,9 @@ an empty type. Copying blocks or applying a template retains their concrete type
 
 Angular sums positive planned block minutes by area. Every named area tied for
 the largest positive total is leading. Untyped, unknown and unassigned blocks
-contribute to the gray segment. They cannot lead. Session and phase diagrams use
-the same calculation. The phase diagram combines planned and completed sessions.
+contribute to the gray segment in the session diagram. They cannot lead.
+The mesocycle overview combines planned and completed sessions and calculates
+its actual shares using only block minutes assigned to a named training area.
 Unplanned gaps and the overall appointment duration contribute zero minutes.
 The competition-specific phase warning requires a positive-duration `WKT`
 block in an eligible planned or completed session.

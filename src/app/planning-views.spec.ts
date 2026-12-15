@@ -206,7 +206,7 @@ describe('planning views independent of persistence', () => {
       expected: 0,
     });
   });
-  it('uses the same block minutes for charts, leading areas and filters', () => {
+  it('uses classified block minutes for mesocycle shares, leading areas and filters', () => {
     const c = cycle();
     const [phase] = c.mesocycles;
     const [base] = c.sessions;
@@ -223,11 +223,14 @@ describe('planning views independent of persistence', () => {
       { ...base, id: 'cancelled', status: 'cancelled', contents: [block('WKT', 120)] },
     );
     const summary = mesocycleCompositions(c).find(({ phase: entry }) => entry.id === phase.id)!;
-    expect(summary.segments).toMatchObject(contentComposition(blocks));
-    expect(summary.segments.map(({ areaId, minutes }) => [areaId, minutes])).toEqual([
-      [technique.id, 30],
-      [tactics.id, 20],
-      [null, 10],
+    expect(summary.segments).toMatchObject([
+      { areaId: technique.id, minutes: 30, percent: 60 },
+      { areaId: tactics.id, minutes: 20, percent: 40 },
+    ]);
+    expect(contentComposition(blocks)).toMatchObject([
+      { areaId: technique.id, minutes: 30, percent: 50 },
+      { areaId: tactics.id, minutes: 20, percent: 33.3 },
+      { areaId: null, minutes: 10, percent: 16.7 },
     ]);
     expect(leadingTrainingAreas(blocks)).toEqual([technique]);
     const tied = [block('ET', 20), block('AHT', 20), block('Historisch', 60), block('WKT', 0)];
@@ -261,5 +264,44 @@ describe('planning views independent of persistence', () => {
       { areaId: tactics.id, percent: 46, target: undefined, deviation: undefined },
       { areaId: thirdArea.id, percent: 0, target: 15, deviation: -15 },
     ]);
+  });
+
+  it('matches 50/50 targets when 200 of 800 minutes have no training area', () => {
+    const c = cycle();
+    const [phase] = c.mesocycles;
+    const technique = TRAINING_AREAS[0];
+    const athletics = TRAINING_AREAS[3];
+    phase.trainingAreaTargets = [technique, athletics].map(({ id }) => ({
+      trainingAreaId: id,
+      percent: 50,
+    }));
+    const unassigned = { ...newContent(600, 200, 'Abbau'), category: '' };
+    c.sessions[0].contents = [
+      { ...newContent(0, 300, 'Technik'), category: 'ET' },
+      { ...newContent(300, 300, 'Athletik'), category: 'AAT' },
+      unassigned,
+    ];
+    expect(mesocycleCompositions(c)[0].segments).toEqual(
+      [technique, athletics].map(({ id }) => ({
+        areaId: id,
+        minutes: 300,
+        share: 0.5,
+        percent: 50,
+        target: 50,
+        deviation: 0,
+      })),
+    );
+
+    c.sessions[0].contents = [unassigned];
+    expect(mesocycleCompositions(c)[0].segments).toEqual(
+      [technique, athletics].map(({ id }) => ({
+        areaId: id,
+        minutes: 0,
+        share: 0,
+        percent: 0,
+        target: 50,
+        deviation: -50,
+      })),
+    );
   });
 });
